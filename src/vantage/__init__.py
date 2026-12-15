@@ -19,6 +19,7 @@ __version__ = "0.3.0b1"
 __all__ = [
     "Chart",
     "ChartCard",
+    "CustomFilter",
     "Dashboard",
     "Inline",
     "ListCard",
@@ -89,6 +90,10 @@ def __getattr__(name: str):
         from vantage import layout
 
         return getattr(layout, name)
+    if name == "CustomFilter":
+        from vantage.filters import CustomFilter
+
+        return CustomFilter
     if name == "action":
         from vantage.actions import action
 

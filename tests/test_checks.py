@@ -175,7 +175,7 @@ def _force(check):
             "AGENTS": True,
             "PASSWORD_RESET": True,
         },
-        SECURE_CSP={"DIRECTIVES": {"script-src": ["'self'", "'nonce-x'"]}},
+        SECURE_CSP={"DIRECTIVES": {"script-src": ["'self'", "'nonce-x'"], "style-src": ["'self'"]}},
     ):
         return check(app_configs=None)
 

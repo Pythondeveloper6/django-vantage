@@ -32,6 +32,16 @@ REMOVED_ATTRIBUTES: dict[str, str] = {
 }
 
 
+def _custom_filter_class(entry):
+    from vantage.filters import CustomFilter
+
+    if isinstance(entry, CustomFilter):
+        return type(entry)
+    if isinstance(entry, type) and issubclass(entry, CustomFilter):
+        return entry
+    return None
+
+
 class ModelPanelChecks:
     """Validates the declarative attributes of one panel."""
 
@@ -39,6 +49,7 @@ class ModelPanelChecks:
         return [
             *self._check_list_display(panel),
             *self._check_path_attr(panel, "list_filter", "vantage.E011"),
+            *self._check_custom_filters(panel),
             *self._check_path_attr(panel, "list_search", "vantage.E012"),
             *self._check_ordering(panel),
             *self._check_list_link(panel),
@@ -111,8 +122,42 @@ class ModelPanelChecks:
                 id=ident,
             )
             for entry in value
-            if not resolve_path(panel.model, str(entry).lstrip("^=@"))
+            if not (attr == "list_filter" and _custom_filter_class(entry))
+            and not resolve_path(panel.model, str(entry).lstrip("^=@"))
         ]
+
+    def _check_custom_filters(self, panel: ModelPanel) -> list[Error]:
+        """A custom filter needs a unique query-string key to own."""
+        errors = []
+        seen: set[str] = set()
+        for entry in getattr(panel, "list_filter", None) or ():
+            cls = _custom_filter_class(entry)
+            if cls is None:
+                if isinstance(entry, str):
+                    seen.add(entry)
+                continue
+            name = cls.parameter_name
+            if not name or not isinstance(name, str):
+                errors.append(
+                    Error(
+                        f"Custom filter {cls.__name__} in 'list_filter' has no parameter_name.",
+                        hint="Set parameter_name to the query-string key it should own.",
+                        obj=type(panel),
+                        id="vantage.E022",
+                    )
+                )
+            elif name in seen:
+                errors.append(
+                    Error(
+                        f"Custom filter {cls.__name__} reuses parameter_name {name!r}, "
+                        "already taken by another filter.",
+                        obj=type(panel),
+                        id="vantage.E023",
+                    )
+                )
+            else:
+                seen.add(name)
+        return errors
 
     def _check_ordering(self, panel: ModelPanel) -> list[Error]:
         if panel.ordering is None:
