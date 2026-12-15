@@ -38,6 +38,10 @@ DEFAULTS: dict[str, Any] = {
     # light/dark.
     "UI_THEME_TOGGLE": True,
     "CUSTOM_CSS": None,
+    # Serve pre-built core static bundles (vantage/bundles/vantage-core.css and .js)
+    # in place of the individual core files in base.html. Off by default for
+    # backwards compatibility with existing templates and tests.
+    "USE_BUNDLES": False,
     "LOGIN_IMAGE": None,
     # ── discovery ───────────────────────────────────────────────────────────
     "AUTO_REGISTER": True,
@@ -452,6 +456,10 @@ class VantageSettings:
         if not isinstance(user.get("PASSWORD_RESET", False), bool):
             raise ImproperlyConfigured(
                 f"VANTAGE['PASSWORD_RESET'] must be True or False; got {user['PASSWORD_RESET']!r}."
+            )
+        if not isinstance(user.get("USE_BUNDLES", False), bool):
+            raise ImproperlyConfigured(
+                f"VANTAGE['USE_BUNDLES'] must be True or False; got {user['USE_BUNDLES']!r}."
             )
         problem = two_factor_problem(user)
         if problem:

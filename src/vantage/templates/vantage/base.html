@@ -15,6 +15,10 @@
   `<style nonce="...">` the CSP tests and projects' own checks look for).
 {% endcomment %}
 <style{{ csp_nonce_attr }}>{{ theme_css|safe }}</style>
+{% if settings.USE_BUNDLES %}
+<link rel="stylesheet" href="{% static 'vantage/bundles/vantage-core.css' %}">
+<link rel="stylesheet" href="{% static 'vantage/vantage-sensitive.css' %}">
+{% else %}
 <link rel="stylesheet" href="{% static 'vantage/vantage.css' %}">
 <link rel="stylesheet" href="{% static 'vantage/vantage-audit.css' %}">
 {# Carries the skip link and the auth chrome; every panel screen needs the first. #}
@@ -23,6 +27,7 @@
 {# Phones and the drawer. Last of ours, so it can restack what the files above lay out; #}
 {# the media attribute keeps it off the critical path of every wider screen. #}
 <link rel="stylesheet" href="{% static 'vantage/vantage-mobile.css' %}" media="(max-width: 60rem)">
+{% endif %}
 {% if settings.CUSTOM_CSS %}<link rel="stylesheet" href="{% asset settings.CUSTOM_CSS %}">{% endif %}
 {% block head %}{% endblock %}
 </head>
@@ -223,7 +228,11 @@
 {% endcomment %}
 <script src="{% url 'vantage:jsi18n' %}"></script>
 <script src="{% static 'vantage/vantage-i18n-fallback.js' %}"></script>
+{% if settings.USE_BUNDLES %}
+<script src="{% static 'vantage/bundles/vantage-core.js' %}" defer></script>
+{% else %}
 <script src="{% static 'vantage/vantage.js' %}" defer></script>
+{% endif %}
 <script src="{% static 'vantage/vantage-lightbox.js' %}" defer></script>
 {% if may_reveal %}
   {% comment %} The reveal endpoint is a POST, so the page needs a CSRF token even when
