@@ -1,10 +1,24 @@
 # Roadmap
 
-Everything previously listed on this roadmap shipped in `0.3.0b1`. Each item below links
-to its documentation, and the [changelog](https://github.com/Pythondeveloper6/django-vantage/blob/main/CHANGELOG.md)
-lists the details and known limitations. Ideas and use cases for what comes next are
-welcome in the
-[issue tracker](https://github.com/Pythondeveloper6/django-vantage/issues).
+Everything previously listed on this roadmap shipped in `0.3.0b1`, and the current
+release branch adds custom filter classes, quick list tabs, chained comboboxes,
+prepopulated fields, record internal notes, per-site configuration, pluggable import
+storage, prebuilt static bundles, and `manage.py vantage_cleanup`. See the
+[changelog](https://github.com/Pythondeveloper6/django-vantage/blob/main/CHANGELOG.md)
+for details, and open an issue in the
+[issue tracker](https://github.com/Pythondeveloper6/django-vantage/issues) to vote on
+or propose what comes next.
+
+## Planned (`0.4.0`)
+
+- **Parameterized actions (`@action(..., form=...)`):** attach a Django `Form` to bulk or row actions so operators can supply parameters (reason, assignee, amount) before running.
+- **Read-replica routing (`VANTAGE["READ_DATABASE"]`):** route heavy list, export, chart, report, and data-quality reads to a configured read replica.
+- **Conditional form fields (`ModelPanel.show_when`):** declaratively show or hide fields based on other field values.
+- **IP / CIDR allowlist & session revocation (`VANTAGE["ALLOWED_IPS"]`):** restrict panel access to trusted networks and revoke active staff sessions in one click.
+
+## Exploring (`0.5.0+`)
+
+- Quick-create (`+`) modal on FK comboboxes, side-by-side record compare/diff, structured `JSONField` editor, SIEM audit streaming, scheduled/future-dated changes, and multi-step `Wizard` layouts. See [TODO.md](https://github.com/Pythondeveloper6/django-vantage/blob/main/TODO.md) for the full engineering backlog.
 
 ## Shipped in 0.3.0b1
 
