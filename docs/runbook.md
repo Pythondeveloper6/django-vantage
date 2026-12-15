@@ -65,6 +65,17 @@ safe path; the linked pages explain why.
 - Webhook retries are sent by `python manage.py vantage_webhooks`, normally from cron;
   run it by hand to drain the queue.
 
+### Routine housekeeping
+
+Run one command from cron (daily or hourly) to purge expired undo snapshots, old
+background jobs, terminal webhook deliveries, old report runs and old agent runs:
+
+```bash
+python manage.py vantage_cleanup --dry-run   # preview counts
+python manage.py vantage_cleanup             # delete expired rows
+python manage.py vantage_cleanup --only jobs,webhooks --days 14
+```
+
 ### After an upgrade
 
 ```bash
