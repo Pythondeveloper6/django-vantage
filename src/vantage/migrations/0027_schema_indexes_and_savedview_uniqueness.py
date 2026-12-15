@@ -5,36 +5,45 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('contenttypes', '0002_remove_content_type_name'),
-        ('vantage', '0026_agents'),
+        ("contenttypes", "0002_remove_content_type_name"),
+        ("vantage", "0026_agents"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
     operations = [
         migrations.RemoveConstraint(
-            model_name='savedview',
-            name='vantage_view_unique_name_per_owner',
+            model_name="savedview",
+            name="vantage_view_unique_name_per_owner",
         ),
         migrations.AddIndex(
-            model_name='agentrun',
-            index=models.Index(fields=['-started_at'], name='vantage_arun_started_idx'),
+            model_name="agentrun",
+            index=models.Index(fields=["-started_at"], name="vantage_arun_started_idx"),
         ),
         migrations.AddIndex(
-            model_name='vantagelogentry',
-            index=models.Index(fields=['agent', '-created_at'], name='vantage_log_agent_crt_idx'),
+            model_name="vantagelogentry",
+            index=models.Index(fields=["agent", "-created_at"], name="vantage_log_agent_crt_idx"),
         ),
         migrations.AddIndex(
-            model_name='webhookdelivery',
-            index=models.Index(fields=['status', 'created_at'], name='vantage_whdel_status_crt_idx'),
+            model_name="webhookdelivery",
+            index=models.Index(
+                fields=["status", "created_at"], name="vantage_whdel_status_crt_idx"
+            ),
         ),
         migrations.AddConstraint(
-            model_name='savedview',
-            constraint=models.UniqueConstraint(condition=models.Q(('owner__isnull', False)), fields=('owner', 'model_label', 'name'), name='vantage_view_unique_name_owned'),
+            model_name="savedview",
+            constraint=models.UniqueConstraint(
+                condition=models.Q(("owner__isnull", False)),
+                fields=("owner", "model_label", "name"),
+                name="vantage_view_unique_name_owned",
+            ),
         ),
         migrations.AddConstraint(
-            model_name='savedview',
-            constraint=models.UniqueConstraint(condition=models.Q(('owner__isnull', True)), fields=('model_label', 'name'), name='vantage_view_unique_name_unowned'),
+            model_name="savedview",
+            constraint=models.UniqueConstraint(
+                condition=models.Q(("owner__isnull", True)),
+                fields=("model_label", "name"),
+                name="vantage_view_unique_name_unowned",
+            ),
         ),
     ]

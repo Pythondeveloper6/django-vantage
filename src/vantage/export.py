@@ -291,9 +291,7 @@ def stream_export(
         "xlsx": stream_xlsx,
         "pdf": stream_pdf,
     }
-    return writers[fmt](
-        queryset, columns, headers, filename, masked=frozenset(masked), panel=panel
-    )
+    return writers[fmt](queryset, columns, headers, filename, masked=frozenset(masked), panel=panel)
 
 
 def _attach(response, filename: str, extension: str):
@@ -529,9 +527,7 @@ def stream_xlsx(
             archive.writestr("xl/_rels/workbook.xml.rels", _XLSX_WORKBOOK_RELS)
             archive.writestr("xl/styles.xml", _XLSX_STYLES)
             with archive.open("xl/worksheets/sheet1.xml", "w", force_zip64=True) as sheet:
-                for chunk in _sheet_rows(
-                    _rows(queryset, columns, headers, masked, panel=panel)
-                ):
+                for chunk in _sheet_rows(_rows(queryset, columns, headers, masked, panel=panel)):
                     sheet.write(chunk)
     except BaseException:
         spool.close()

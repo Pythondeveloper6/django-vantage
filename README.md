@@ -421,6 +421,10 @@ so "why is my `panel.py` being ignored?" has a single, findable answer.
 | **Single sign-on role mapping** | Identity-provider groups (Entra ID, Okta, Keycloak) mapped onto roles at every sign-in. [Docs →](https://pythondeveloper6.github.io/django-vantage/single-sign-on/) |
 | **Notifications and metrics** | Slack, Teams and email for approvals and failures; a Prometheus endpoint and slow-request log. [Runbook →](https://pythondeveloper6.github.io/django-vantage/runbook/) |
 | **Upgrade checks** | A written deprecation policy and `manage.py vantage_upgrade_check`. [Docs →](https://pythondeveloper6.github.io/django-vantage/api-stability/) |
+| **Custom filters & quick list tabs** | `CustomFilter` subclasses for arbitrary queryset filters and `list_tabs` for one-click status tabs with single-aggregate badge counts |
+| **Chained comboboxes & auto-slug** | Dependent foreign-key pickers via `depends_on` and automatic slug generation via `prepopulated_fields` |
+| **Record internal notes** | Staff-only `RecordNote` threads attached to any detail page, audited and permission-checked |
+| **Per-site configuration & cloud-native imports** | Independent `VantageSite(title=..., nav=..., permissions=...)` instances, `IMPORT_STORAGE` backed by Django `STORAGES`, `USE_BUNDLES` for bundled assets, and `manage.py vantage_cleanup` |
 | **Query-count guarantees** | `select_related` and `prefetch_related` are derived from what the page renders, and tests assert the cost does not grow with the row count |
 
 ## Documentation and roadmap
@@ -459,7 +463,11 @@ django-guardian, django-rules and django-simple-history are used if present, nev
 
 ## Try the demo
 
-A full demo shop lives in [`example/`](https://github.com/Pythondeveloper6/django-vantage/tree/main/example):
+A full demo shop lives in [`example/`](https://github.com/Pythondeveloper6/django-vantage/tree/main/example).
+
+**In your browser (GitHub Codespaces):** click **Code → Codespaces → Create codespace on main** — [`.devcontainer/devcontainer.json`](https://github.com/Pythondeveloper6/django-vantage/blob/main/.devcontainer/devcontainer.json) installs `uv`, syncs dependencies, and forwards port `8765`. Once the container is ready, run `./example/run.sh` to open the demo preview without cloning locally.
+
+**Locally:**
 
 ```bash
 git clone https://github.com/Pythondeveloper6/django-vantage
@@ -469,6 +477,15 @@ uv sync --all-groups
 ```
 
 Sign in as `admin` / `admin12345`. Step-by-step [lesson projects](https://github.com/Pythondeveloper6/django-vantage/tree/main/example/lessons) (starter and solution) sit beside it.
+
+## Benchmarks
+
+[`scripts/benchmark.py`](https://github.com/Pythondeveloper6/django-vantage/blob/main/scripts/benchmark.py) seeds a throwaway database and measures median/p95 latency and SQL query counts across the list, filtered list, search, detail, CSV export, and JSON API views — useful for checking query counts and timings on your own hardware or comparing against `django.contrib.admin`:
+
+```bash
+uv run python scripts/benchmark.py --rows 2000     # quick local run (SQLite)
+uv run python scripts/benchmark.py --rows 100000 --database-url postgres://user:pw@localhost/bench
+```
 
 ## Contributing
 
