@@ -255,7 +255,7 @@ class ModelPanel:
             if pattern.manager_hides_trashed
             else self.get_queryset(request)
         )
-        return base.filter(pattern.trashed)
+        return self._apply_list_optimisations(base.filter(pattern.trashed), request)
 
     @property
     def list_url_name(self) -> str:
@@ -605,8 +605,8 @@ class ModelPanel:
         return self.model._default_manager.all()
 
     def _list_paths(self, request=None) -> list[str]:
-        """Every path the list page will touch: what optimisation is derived from."""
-        return [*self.get_list_display(request), *self.get_list_search(request)]
+        """Every path the list page will render: what optimisation is derived from."""
+        return list(self.get_list_display(request))
 
     def get_list_select_related(self, request=None) -> list[str]:
         """The joins the list page makes: derived, **plus** anything declared.
@@ -621,6 +621,21 @@ class ModelPanel:
         select, _ = plan_related(self.model, self._list_paths(request))
         return sorted(select | {str(path) for path in (self.list_select_related or ())})
 
+    def _apply_list_optimisations(self, queryset, request):
+        select, prefetch = plan_related(self.model, self._list_paths(request))
+        if type(self).get_list_select_related is ModelPanel.get_list_select_related:
+            select_paths = sorted(select | {str(path) for path in (self.list_select_related or ())})
+        else:
+            select_paths = self.get_list_select_related(request)
+        if select_paths:
+            queryset = queryset.select_related(*select_paths)
+        if prefetch:
+            queryset = queryset.prefetch_related(*sorted(prefetch))
+        ordering = self.get_ordering(request)
+        if ordering:
+            queryset = queryset.order_by(*ordering)
+        return queryset
+
     def get_list_queryset(self, request):
         """The list-page queryset, with query optimisation already applied.
 
@@ -628,14 +643,4 @@ class ModelPanel:
         added to ``list_display`` cannot reintroduce an N+1 — the promise the test
         suite asserts with ``assertNumQueries``.
         """
-        queryset = self.get_queryset(request)
-        _, prefetch = plan_related(self.model, self._list_paths(request))
-        select = self.get_list_select_related(request)
-        if select:
-            queryset = queryset.select_related(*select)
-        if prefetch:
-            queryset = queryset.prefetch_related(*sorted(prefetch))
-        ordering = self.get_ordering(request)
-        if ordering:
-            queryset = queryset.order_by(*ordering)
-        return queryset
+        return self._apply_list_optimisations(self.get_queryset(request), request)

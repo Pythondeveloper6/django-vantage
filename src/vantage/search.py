@@ -225,6 +225,9 @@ class GlobalSearch:
         queryset = self.permissions.filter_queryset(
             self.request, panel.get_queryset(self.request), "view"
         )
+        soft_delete = panel.get_patterns().soft_delete
+        if soft_delete is not None and not soft_delete.manager_hides_trashed:
+            queryset = queryset.filter(soft_delete.live)
         # Only the joinable half of the plan: a search row shows a name and a subtitle,
         # never a multi-valued column, so a prefetch here would be an extra query per
         # model bought for nothing.

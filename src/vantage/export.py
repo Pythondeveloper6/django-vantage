@@ -25,6 +25,7 @@ from collections.abc import Iterator
 from decimal import Decimal
 from typing import IO, Any
 
+from django.db.models import Manager, QuerySet
 from django.http import HttpResponse, StreamingHttpResponse
 from django.utils.text import slugify
 
@@ -82,6 +83,11 @@ def _cell(value: Any, *, armoured: bool = False) -> str:
         return ""
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, Manager):
+        from vantage.sensitive import safe_str
+
+        text = ", ".join(safe_str(item) for item in value.all())
+        return _defuse(text) if armoured else text
     if hasattr(value, "_meta"):
         # A related record whose __str__ prints one of its own secrets exports as
         # "<Model> #<pk>" instead. See vantage.sensitive.safe_str.
@@ -102,14 +108,9 @@ def _defuse(text: str) -> str:
     return armour(text)
 
 
-def _value(obj: Any, column: str, masked: frozenset[str], *, armoured: bool = False) -> str:
-    """One exported cell: masked when the column is sensitive, never the raw value.
-
-    An export is the surface a masked value is most likely to escape through — it is
-    a file, it gets emailed — so a sensitive column exports as the same bullets the
-    table shows. Empty stays empty, exactly as on the page.
-    """
-    value = _resolve(obj, column)
+def _format_value(
+    value: Any, column: str, masked: frozenset[str], *, armoured: bool = False
+) -> str:
     if column in masked:
         if value is None or value == "":
             return ""
@@ -119,27 +120,88 @@ def _value(obj: Any, column: str, masked: frozenset[str], *, armoured: bool = Fa
     return _cell(value, armoured=armoured)
 
 
-def _resolve(obj: Any, path: str) -> Any:
+def _plan_columns(
+    model: type | None, columns: list[str], panel: Any = None
+) -> list[tuple[str, Any, list | None]]:
+    """Pre-resolve each column once before iterating rows."""
     from vantage.introspection import resolve_path
 
-    hops = resolve_path(type(obj), path)
+    plan: list[tuple[str, Any, list | None]] = []
+    for column in columns:
+        method = getattr(panel, column, None) if panel is not None else None
+        if callable(method):
+            plan.append((column, method, []))
+        else:
+            hops = resolve_path(model, column) if model is not None else None
+            plan.append((column, None, hops))
+    return plan
+
+
+def _extract(obj: Any, column: str, method: Any, hops: list | None) -> Any:
+    if method is not None:
+        return method(obj)
+    if hops is None:
+        from vantage.introspection import resolve_path
+
+        hops = resolve_path(type(obj), column)
     if not hops:
-        return getattr(obj, path, None)
+        value = getattr(obj, column, None)
+        if callable(value) and not isinstance(value, Manager):
+            return value()
+        return value
     value = obj
     for hop in hops:
         if value is None:
             return None
         value = getattr(value, hop.name, None)
+    if callable(value) and not isinstance(value, Manager):
+        return value()
     return value
 
 
+def _value(
+    obj: Any,
+    column: str,
+    masked: frozenset[str],
+    *,
+    armoured: bool = False,
+    panel: Any = None,
+) -> str:
+    """One exported cell: masked when the column is sensitive, never the raw value.
+
+    An export is the surface a masked value is most likely to escape through — it is
+    a file, it gets emailed — so a sensitive column exports as the same bullets the
+    table shows. Empty stays empty, exactly as on the page.
+    """
+    method = getattr(panel, column, None) if panel is not None else None
+    value = method(obj) if callable(method) else _resolve(obj, column)
+    return _format_value(value, column, masked, armoured=armoured)
+
+
+def _resolve(obj: Any, path: str) -> Any:
+    return _extract(obj, path, None, None)
+
+
 def _rows(
-    queryset, columns: list[str], headers: list[str], masked: frozenset[str] = frozenset()
+    queryset,
+    columns: list[str],
+    headers: list[str],
+    masked: frozenset[str] = frozenset(),
+    *,
+    panel: Any = None,
 ) -> Iterator[list[str]]:
     # Headers too: a column label can come from a stored list preference.
     yield [_defuse(header) for header in headers]
+    model = getattr(queryset, "model", None) or (panel.model if panel is not None else None)
+    plan = _plan_columns(model, columns, panel)
     for obj in queryset.iterator(chunk_size=CHUNK_SIZE):
-        yield [_value(obj, column, masked, armoured=True) for column in columns]
+        if model is None:
+            model = type(obj)
+            plan = _plan_columns(model, columns, panel)
+        yield [
+            _format_value(_extract(obj, column, method, hops), column, masked, armoured=True)
+            for column, method, hops in plan
+        ]
 
 
 #: Rows (header included) one worksheet can hold.
@@ -185,7 +247,11 @@ def check_binary_cap(fmt: str, queryset) -> None:
     from vantage.conf import vantage_settings
 
     cap = binary_row_cap(fmt)
-    rows = queryset.count()
+    rows = (
+        queryset.order_by()[: cap + 1].count()
+        if isinstance(queryset, QuerySet)
+        else queryset.count()
+    )
     if rows > cap:
         hard = fmt == "xlsx" and cap < int(vantage_settings.EXPORT_BINARY_MAX_ROWS)
         raise ExportTooLarge(fmt, rows, cap, hard_limit=hard)
@@ -200,6 +266,7 @@ def stream_export(
     *,
     masked=frozenset(),
     raise_too_large: bool = False,
+    panel: Any = None,
 ):
     """Dispatch to the writer for ``fmt``. ``masked`` names the sensitive columns.
 
@@ -224,18 +291,27 @@ def stream_export(
         "xlsx": stream_xlsx,
         "pdf": stream_pdf,
     }
-    return writers[fmt](queryset, columns, headers, filename, masked=frozenset(masked))
+    return writers[fmt](
+        queryset, columns, headers, filename, masked=frozenset(masked), panel=panel
+    )
 
 
 def _attach(response, filename: str, extension: str):
-    response["Content-Disposition"] = f'attachment; filename="{slugify(filename)}.{extension}"'
+    safe = slugify(filename) or "export"
+    response["Content-Disposition"] = f'attachment; filename="{safe}.{extension}"'
     # Nothing downstream should cache a per-user, permission-scoped extract.
     response["Cache-Control"] = "no-store"
     return response
 
 
 def stream_json(
-    queryset, columns: list[str], headers: list[str], filename: str, *, masked=frozenset()
+    queryset,
+    columns: list[str],
+    headers: list[str],
+    filename: str,
+    *,
+    masked=frozenset(),
+    panel: Any = None,
 ):
     """Newline-delimited JSON: one object per line.
 
@@ -246,10 +322,15 @@ def stream_json(
     """
 
     def lines():
+        model = getattr(queryset, "model", None) or (panel.model if panel is not None else None)
+        plan = _plan_columns(model, columns, panel)
         for obj in queryset.iterator(chunk_size=CHUNK_SIZE):
+            if model is None:
+                model = type(obj)
+                plan = _plan_columns(model, columns, panel)
             row = {
-                header: _value(obj, column, masked)
-                for header, column in zip(headers, columns, strict=True)
+                header: _format_value(_extract(obj, column, method, hops), column, masked)
+                for header, (column, method, hops) in zip(headers, plan, strict=True)
             }
             yield json.dumps(row, ensure_ascii=False) + "\n"
 
@@ -258,24 +339,36 @@ def stream_json(
 
 
 def stream_tsv(
-    queryset, columns: list[str], headers: list[str], filename: str, *, masked=frozenset()
+    queryset,
+    columns: list[str],
+    headers: list[str],
+    filename: str,
+    *,
+    masked=frozenset(),
+    panel: Any = None,
 ):
     """Tab-separated, for pasting straight into a spreadsheet."""
     writer = csv.writer(_Echo(), delimiter="\t", quoting=csv.QUOTE_MINIMAL)
     response = StreamingHttpResponse(
-        (writer.writerow(row) for row in _rows(queryset, columns, headers, masked)),
+        (writer.writerow(row) for row in _rows(queryset, columns, headers, masked, panel=panel)),
         content_type="text/tab-separated-values; charset=utf-8",
     )
     return _attach(response, filename, "tsv")
 
 
 def stream_csv(
-    queryset, columns: list[str], headers: list[str], filename: str, *, masked=frozenset()
+    queryset,
+    columns: list[str],
+    headers: list[str],
+    filename: str,
+    *,
+    masked=frozenset(),
+    panel: Any = None,
 ):
     """A ``StreamingHttpResponse`` of ``queryset`` as CSV."""
     writer = csv.writer(_Echo())
     response = StreamingHttpResponse(
-        (writer.writerow(row) for row in _rows(queryset, columns, headers, masked)),
+        (writer.writerow(row) for row in _rows(queryset, columns, headers, masked, panel=panel)),
         content_type="text/csv; charset=utf-8",
     )
     return _attach(response, filename, "csv")
@@ -413,7 +506,13 @@ def _sheet_rows(rows: Iterator[list[str]]) -> Iterator[bytes]:
 
 
 def stream_xlsx(
-    queryset, columns: list[str], headers: list[str], filename: str, *, masked=frozenset()
+    queryset,
+    columns: list[str],
+    headers: list[str],
+    filename: str,
+    *,
+    masked=frozenset(),
+    panel: Any = None,
 ):
     """The list as an ``.xlsx`` workbook, written with the standard library only.
 
@@ -430,7 +529,9 @@ def stream_xlsx(
             archive.writestr("xl/_rels/workbook.xml.rels", _XLSX_WORKBOOK_RELS)
             archive.writestr("xl/styles.xml", _XLSX_STYLES)
             with archive.open("xl/worksheets/sheet1.xml", "w", force_zip64=True) as sheet:
-                for chunk in _sheet_rows(_rows(queryset, columns, headers, masked)):
+                for chunk in _sheet_rows(
+                    _rows(queryset, columns, headers, masked, panel=panel)
+                ):
                     sheet.write(chunk)
     except BaseException:
         spool.close()
@@ -549,7 +650,13 @@ def _pdf_document(rows: Iterator[list[str]], out: IO[bytes]) -> None:
 
 
 def stream_pdf(
-    queryset, columns: list[str], headers: list[str], filename: str, *, masked=frozenset()
+    queryset,
+    columns: list[str],
+    headers: list[str],
+    filename: str,
+    *,
+    masked=frozenset(),
+    panel: Any = None,
 ):
     """The list as a plain PDF table: Helvetica, A4 landscape, header repeated per page.
 
@@ -559,7 +666,7 @@ def stream_pdf(
     """
     spool = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
     try:
-        _pdf_document(_rows(queryset, columns, headers, masked), spool)
+        _pdf_document(_rows(queryset, columns, headers, masked, panel=panel), spool)
     except BaseException:
         spool.close()
         raise

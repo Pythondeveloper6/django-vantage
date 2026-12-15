@@ -206,6 +206,8 @@ class ListView(PanelView):
 
         queryset = self.build_queryset(request)[0]
         queryset = selection.apply(queryset)
+        if chosen.permission is not None:
+            queryset = self.permissions.filter_queryset(request, queryset, chosen.permission)
         count = queryset.count()
 
         if count == 0:
@@ -308,6 +310,7 @@ class ListView(PanelView):
             headers,
             self.panel.get_label_plural(),
             masked=masked,
+            panel=self.panel,
         )
 
     def export_parts(self, request):
@@ -438,13 +441,22 @@ class ListView(PanelView):
         """Whether this request is asking for the trash rather than the live list."""
         return listquery.showing_trash(self.panel, request)
 
-    def get_trash_count(self, panel, request) -> int | None:
+    def get_trash_count(self, panel, request) -> int | str | None:
         """How many soft-deleted rows there are, or None when the model has no trash."""
         if panel.get_patterns().soft_delete is None:
             return None
-        return self.permissions.filter_queryset(
+        from vantage.scale import count_rows, setting
+
+        queryset = self.permissions.filter_queryset(
             request, panel.get_trash_queryset(request), "view"
-        ).count()
+        )
+        counted = count_rows(
+            queryset,
+            cap=int(setting("LIST_COUNT_CAP")),
+            request=request,
+            permissions=self.permissions,
+        )
+        return counted.value if counted.exact else counted.display
 
     @staticmethod
     def get_summary(spec, queryset):
@@ -480,8 +492,7 @@ class ListView(PanelView):
         from vantage.sensitive import is_sensitive_path
 
         sortable = (
-            bool(hops)
-            and not any(hop.is_multivalued for hop in hops)
+            listquery.is_sortable_path(panel.model, name)
             and not is_sensitive_path(panel, name)
         )
         active = bool(sort and sort["path"] == name)
@@ -767,42 +778,43 @@ class DetailView(PanelView):
                 continue
 
             child = rel.related_model
-            registered = self.site.is_registered(child)
-            child_panel = self.site.get_panel(child) if registered else None
-
-            if child_panel is not None and not self.permissions.has_model_perm(
-                self.request, child, "view"
-            ):
+            if not self.permissions.has_model_perm(self.request, child, "view"):
                 # Not merely hidden from view: a count is itself information, and
                 # leaking "this customer has 47 orders" to someone who cannot see
                 # orders is still a leak.
                 continue
 
+            registered = self.site.is_registered(child)
+            child_panel = self.site.get_panel(child) if registered else None
+
+            queryset = self.permissions.filter_queryset(self.request, manager.all(), "view")
+            total = queryset.count()
+
             rows, columns = [], []
             if child_panel is not None:
                 columns = child_panel.get_list_display(self.request)[:4]
-                queryset = self.permissions.filter_queryset(self.request, manager.all(), "view")
+                preview_qs = queryset
                 from vantage.optimizer import plan_related
 
                 # Only joins matter here: the preview is five rows, so a prefetch
                 # would cost a query to save nothing.
                 select, _prefetch = plan_related(child, columns)
                 if select:
-                    queryset = queryset.select_related(*sorted(select))
+                    preview_qs = preview_qs.select_related(*sorted(select))
                 rows = [
                     self._related_row(child_panel, item, columns)
-                    for item in queryset[: self.related_preview]
+                    for item in preview_qs[: self.related_preview]
                 ]
 
             blocks.append(
                 {
                     "label": str(child._meta.verbose_name_plural).capitalize(),
-                    "count": manager.count(),
+                    "count": total,
                     "columns": [
                         ListView._column_header(child_panel, name, None) for name in columns
                     ],
                     "rows": rows,
-                    "more": max(0, manager.count() - self.related_preview),
+                    "more": max(0, total - self.related_preview),
                     "url": _related_url(self.site, rel, obj),
                 }
             )
@@ -1019,6 +1031,7 @@ class UndoView(SiteView):
         return reverse("vantage:dashboard")
 
 
+@method_decorator(csrf_protect, name="dispatch")
 class ThemeView(SiteView):
     """Persist a theme choice. Posted to by the toggle, and by the account menu.
 
@@ -1028,9 +1041,9 @@ class ThemeView(SiteView):
     lands on a 204 leaves the user staring at a blank page.
     """
 
-    def dispatch(self, request, *args, **kwargs):
-        if request.method != "POST":
-            return HttpResponse(status=405)
+    http_method_names = ["post"]
+
+    def post(self, request, *args, **kwargs):
         response = self._done(request)
         if "ui_theme" in request.POST:
             # The look and light/dark are independent choices on one endpoint; a post

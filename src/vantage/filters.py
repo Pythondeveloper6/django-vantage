@@ -469,7 +469,8 @@ class RelatedFilter(Filter):
             # Too many to render as checkboxes, and too many to count: the aggregate
             # would carry one CASE WHEN per row of the related table.
             self.cost = FacetCost.COSTLY
-            objects = list(queryset.filter(pk__in=self.values)) if self.values else []
+            pks = [v for v in self.values if v != EMPTY]
+            objects = list(queryset.filter(pk__in=pks)) if pks else []
         from vantage.sensitive import safe_str
 
         return [(str(obj.pk), safe_str(obj)) for obj in objects] + self._empty_option()
@@ -649,8 +650,11 @@ def apply_facet_counts(
         return
 
     # Counting distinct primary keys is only necessary — and only correct — when an
-    # applied filter joins a multi-valued relation and fans rows out.
-    distinct = any(filt.is_multivalued and filt.is_active for filt in filters)
+    # applied filter or the base queryset (e.g. a multi-valued search) joins a
+    # multi-valued relation and fans rows out.
+    distinct = bool(queryset.query.distinct) or any(
+        filt.is_multivalued and filt.is_active for filt in filters
+    )
     base = queryset.order_by()
 
     if shared:

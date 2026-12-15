@@ -282,13 +282,15 @@ def field_diff(
             }
             continue
 
-        theirs = getattr(obj, name, None)
+        is_fk = bool(getattr(field, "is_relation", False) and hasattr(field, "attname"))
+        theirs = getattr(obj, field.attname if is_fk else name, None)
+        raw_value = raw.pk if is_fk and isinstance(raw, models.Model) else raw
         try:
-            mine = field.to_python(raw)
-        except ValidationError:
+            mine = field.to_python(raw_value)
+        except (ValidationError, ValueError, TypeError):
             # Their edit does not even parse. Still worth showing: it is what they
             # typed, and the resolution UI is where they get to fix it.
-            mine = raw
+            mine = raw_value
 
         entries[name] = {
             "mine": _jsonify(mine),
