@@ -89,6 +89,14 @@ class ModelPanel:
     readonly_fields: list[str] | None = None
     inlines: list[Any] | None = None
     related_tabs: bool | None = None
+    #: Dependent / chained relation pickers: ``{"city": "country"}`` or
+    #: ``{"city": ("country", "country_id")}``. Maps a child form field name to
+    #: its parent form field name, or a ``(parent_form_field, target_filter_field)``
+    #: pair where the filter field defaults to the parent form field name.
+    depends_on: dict[str, str | tuple[str, str]] = {}
+    #: Fields auto-populated from other inputs on the client (e.g.
+    #: ``{"slug": ("title",)}``), matching Django's ``ModelAdmin.prepopulated_fields``.
+    prepopulated_fields: dict[str, tuple[str, ...] | list[str]] = {}
 
     # ── read-only models ────────────────────────────────────────────────────
     #
@@ -349,13 +357,19 @@ class ModelPanel:
             return inferred if inferred in columns else columns[0]
         return inferred
 
-    def get_list_filter(self, request=None) -> list[str]:
+    def get_list_filter(self, request=None) -> list:
         # Never a sensitive path, whoever declared it: a filter is an oracle — ticking
         # "pin = 1234" and watching the row count answers the question the mask exists
         # to refuse. ``vantage.W090`` tells the author their declaration was dropped.
         # A field hidden from this person is refused for the same reason.
-        paths = self._without_sensitive(self._declared_list_filter(request))
-        return self._without_hidden(request, paths)
+        # Non-string entries (CustomFilter subclasses/instances) pass through untouched.
+        raw = self._declared_list_filter(request)
+        if all(isinstance(item, str) for item in raw):
+            paths = self._without_sensitive(raw)
+            return self._without_hidden(request, paths)
+        string_paths = [item for item in raw if isinstance(item, str)]
+        allowed = set(self._without_hidden(request, self._without_sensitive(string_paths)))
+        return [item for item in raw if not isinstance(item, str) or item in allowed]
 
     def _declared_list_filter(self, request=None) -> list[str]:
         stored = listprefs.override(self, request, "list_filter")
@@ -465,6 +479,28 @@ class ModelPanel:
             if kept or not self.ordering:
                 return kept
         return inference.infer_ordering(self.model)
+
+    def get_depends_on(self, request=None) -> dict[str, tuple[str, str]]:
+        """Normalised ``depends_on`` rules: ``{child: (parent_field, target_filter_field)}``."""
+        raw = self.depends_on or {}
+        resolved: dict[str, tuple[str, str]] = {}
+        for child, spec in raw.items():
+            if isinstance(spec, str):
+                resolved[str(child)] = (spec, spec)
+            elif isinstance(spec, tuple | list) and len(spec) == 2:
+                resolved[str(child)] = (str(spec[0]), str(spec[1]))
+        return resolved
+
+    def get_prepopulated_fields(self, request=None) -> dict[str, tuple[str, ...]]:
+        """Normalised ``prepopulated_fields`` rules: ``{target: (source, ...)}``."""
+        raw = self.prepopulated_fields or {}
+        resolved: dict[str, tuple[str, ...]] = {}
+        for target, sources in raw.items():
+            if isinstance(sources, str):
+                resolved[str(target)] = (sources,)
+            elif isinstance(sources, tuple | list):
+                resolved[str(target)] = tuple(str(source) for source in sources)
+        return resolved
 
     def get_related_tabs(self, related_count: int | None = None) -> bool:
         """Whether the detail page groups reverse relations into a tab strip.
