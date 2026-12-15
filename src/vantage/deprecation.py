@@ -208,6 +208,8 @@ PROVISIONAL_SETTINGS: frozenset[str] = frozenset(
         "AGENTS",
         "AGENT_RATE_LIMIT_PER_MINUTE",
         "AGENT_ALLOWED_ORIGINS",
+        "IMPORT_STORAGE",
+        "RECORD_NOTES",
     }
 )
 
@@ -268,6 +270,8 @@ PROVISIONAL_PANEL_ATTRIBUTES: frozenset[str] = frozenset(
         "editable_fields",
         "agent_access",
         "agent_hidden_fields",
+        "depends_on",
+        "prepopulated_fields",
     }
 )
 

@@ -214,6 +214,11 @@ DEFAULTS: dict[str, Any] = {
     "LIST_STATEMENT_TIMEOUT_MS": 10_000,
     "IMPORT_MAX_BYTES": 5 * 1024 * 1024,
     "IMPORT_MAX_ROWS": 5000,
+    # A Django STORAGES alias to stash uploads in (multi-host deployments); None keeps
+    # the private local temp directory.
+    "IMPORT_STORAGE": None,
+    # Record-level internal notes shown on record detail pages.
+    "RECORD_NOTES": True,
     # Most rows an Excel or PDF export may carry. Both are built completely before the
     # first byte is sent, so a huge table would hold a worker and temp disk; over the
     # cap the export is refused (HTTP 413) rather than truncated. CSV, TSV and JSON

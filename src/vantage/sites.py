@@ -7,7 +7,7 @@ mount it at another URL.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from weakref import WeakSet
 
 from django.db import models
@@ -26,8 +26,33 @@ all_sites: WeakSet[VantageSite] = WeakSet()
 class VantageSite:
     """A mountable admin panel: a registry, a navigation tree, and custom pages."""
 
-    def __init__(self, name: str = "vantage") -> None:
+    def __init__(
+        self,
+        name: str = "vantage",
+        *,
+        settings: dict[str, Any] | None = None,
+        title: str | None = None,
+        brand_color: str | None = None,
+        theme: str | None = None,
+        ui_theme: str | None = None,
+        nav: list | None = None,
+        permissions: str | None = None,
+    ) -> None:
         self.name = name
+        # Per-site overrides; anything absent falls back to the global VANTAGE settings.
+        explicit = {
+            "SITE_TITLE": title,
+            "BRAND_COLOR": brand_color,
+            "THEME": theme,
+            "UI_THEME": ui_theme,
+            "NAV": nav,
+            "PERMISSIONS": permissions,
+        }
+        self._settings: dict[str, Any] = {
+            **(settings or {}),
+            **{k: v for k, v in explicit.items() if v is not None},
+        }
+        self._permissions = None
         self.registry = Registry(site=self)
         self._pages: list[type] = []
         all_sites.add(self)
@@ -92,9 +117,37 @@ class VantageSite:
 
     # ── mounting ────────────────────────────────────────────────────────────
 
+    def setting(self, key: str) -> Any:
+        """This site's override for ``key``, else the global ``VANTAGE`` value."""
+        if key in self._settings:
+            return self._settings[key]
+        return getattr(vantage_settings, key)
+
+    def get_permissions(self):
+        """The resolver for this site: its own ``PERMISSIONS`` if set, else the global one."""
+        if "PERMISSIONS" not in self._settings:
+            from vantage.permissions import get_permissions
+
+            return get_permissions()
+        path = self._settings["PERMISSIONS"]
+        # Cached per (site, setting) so reassigning the override takes effect.
+        if self._permissions is None or self._permissions[0] != path:
+            from django.utils.module_loading import import_string
+
+            from vantage.permissions import PanelPermissions
+            from vantage.tenancy import enforce_on
+
+            resolved = import_string(path) if isinstance(path, str) else path
+            if isinstance(resolved, type):
+                resolved = resolved()
+            if not isinstance(resolved, PanelPermissions):
+                raise TypeError(f"Site {self.name!r} PERMISSIONS must be a PanelPermissions.")
+            self._permissions = (path, enforce_on(resolved))
+        return self._permissions[1]
+
     @property
     def title(self) -> str:
-        return vantage_settings.SITE_TITLE
+        return self.setting("SITE_TITLE")
 
     def get_urls(self) -> list:
         from vantage import urls as vantage_urls

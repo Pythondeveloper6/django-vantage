@@ -45,6 +45,16 @@ from vantage.theme import no_flash_script, render_theme_css, resolve_preset
 from vantage.topbar import topbar_context
 
 
+class _SiteSettings:
+    """``vantage_settings`` as seen from one site: its overrides, else the global value."""
+
+    def __init__(self, site):
+        self._site = site
+
+    def __getattr__(self, name):
+        return self._site.setting(name)
+
+
 class SiteView(TemplateView):
     """Base for every view belonging to a panel."""
 
@@ -55,7 +65,8 @@ class SiteView(TemplateView):
     @cached_property
     def permissions(self):
         """Resolved lazily so a directly-constructed view still works in tests."""
-        return get_permissions()
+        site = self.site
+        return site.get_permissions() if site is not None else get_permissions()
 
     def dispatch(self, request, *args, **kwargs):
         user = getattr(request, "user", None)
@@ -70,16 +81,24 @@ class SiteView(TemplateView):
         """Return a response to short-circuit with, or None to allow."""
         return None
 
+    def _site_theme(self, key, resolved):
+        """A site's own THEME/UI_THEME replaces the global default, not the visitor's cookie."""
+        overrides = getattr(self.site, "_settings", {})
+        if key not in overrides:
+            return resolved
+        cookie = self.request.COOKIES.get("vantage-theme" if key == "THEME" else UI_THEME_COOKIE)
+        return cookie if cookie and cookie == resolved else overrides[key]
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        ui_theme = resolve_ui_theme(self.request)
+        ui_theme = self._site_theme("UI_THEME", resolve_ui_theme(self.request))
         context.update(
             site=self.site,
-            settings=vantage_settings,
+            settings=_SiteSettings(self.site) if self.site is not None else vantage_settings,
             nav=build_nav(self.site, self.request),
             permissions=self.permissions,
             path=self.request.path,
-            theme=resolve_theme(self.request),
+            theme=self._site_theme("THEME", resolve_theme(self.request)),
             read_only=read_only_reason(),
             impersonating=impersonating(self.request),
             real_user=real_user(self.request),
@@ -491,9 +510,8 @@ class ListView(PanelView):
 
         from vantage.sensitive import is_sensitive_path
 
-        sortable = (
-            listquery.is_sortable_path(panel.model, name)
-            and not is_sensitive_path(panel, name)
+        sortable = listquery.is_sortable_path(panel.model, name) and not is_sensitive_path(
+            panel, name
         )
         active = bool(sort and sort["path"] == name)
         return {
