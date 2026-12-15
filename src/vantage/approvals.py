@@ -441,7 +441,7 @@ def withhold(request, panel, obj, form):
         from vantage import agents
 
         requested_by_repr = agents.actor_label(request.vantage_agent)[:150]
-    change_request = ChangeRequest.objects.db_manager(using).create(
+    change_request = ChangeRequest.objects.db_manager(router.db_for_write(ChangeRequest)).create(
         resource_key=panel.model._meta.label_lower,
         object_id=str(obj.pk),
         object_repr=safe_str(obj)[:200],
@@ -616,12 +616,24 @@ def _claim(request, panel, obj, change_request) -> None:
     from vantage.safety import real_user
 
     using = router.db_for_write(panel.model, instance=obj)
+    # Lock the row first: the stale check and the write then see the same state, and
+    # a concurrent edit to an unrelated field is carried into ``obj`` instead of being
+    # overwritten by the (older) copy this view loaded.
+    fresh = panel.model._base_manager.db_manager(using).select_for_update().get(pk=obj.pk)
     stale = stale_fields(panel.model, change_request, using)
     if stale:
         raise Stale(stale)
+    approved = {
+        found.attname
+        for name in change_request.field_names
+        if (found := _concrete(panel.model, name)) is not None
+    }
+    for model_field in panel.model._meta.concrete_fields:
+        if model_field.attname not in approved and not model_field.primary_key:
+            setattr(obj, model_field.attname, getattr(fresh, model_field.attname))
     actor = real_user(request)
     claimed = (
-        ChangeRequest.objects.db_manager(using)
+        ChangeRequest.objects.db_manager(router.db_for_write(ChangeRequest))
         .filter(pk=change_request.pk, status=ChangeRequest.Status.PENDING)
         .update(
             status=ChangeRequest.Status.APPROVED,

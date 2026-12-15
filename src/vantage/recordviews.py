@@ -34,6 +34,7 @@ from typing import Any
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
+from django.db import router, transaction
 from django.http import HttpResponseRedirect
 from django.urls import reverse
 from django.utils import timezone
@@ -133,15 +134,19 @@ class DuplicateView(PanelFormView):
         ]
 
     def save_form(self, form, *args, **kwargs):
-        obj = super().save_form(form, *args, **kwargs)
-        self._copied = records.copy_children(self.request, self.source, obj, self.chosen_children())
+        # One transaction: a child copy that fails takes the new parent with it.
+        with transaction.atomic(using=router.db_for_write(self.panel.model)):
+            obj = super().save_form(form, *args, **kwargs)
+            self._copied = records.copy_children(
+                self.request, self.source, obj, self.chosen_children()
+            )
         return obj
 
     def get_success_message(self, obj) -> str:
         base = _("Created %(model)s “%(object)s” as a copy of “%(source)s”.") % {
             "model": self.panel.get_label().lower(),
-            "object": obj,
-            "source": self.source,
+            "object": safe_str(obj, self.site),
+            "source": safe_str(self.source, self.site),
         }
         copied = getattr(self, "_copied", None) or {}
         total = sum(copied.values())
@@ -231,7 +236,8 @@ class RowActionView(ListView):
         offered = undo.offer(request, self.panel, result.undo)
         getattr(messages, result.level, messages.info)(
             request,
-            _("%(message)s (%(object)s)") % {"message": result.message, "object": obj},
+            _("%(message)s (%(object)s)")
+            % {"message": result.message, "object": safe_str(obj, self.site)},
             extra_tags=offered.tag if offered else "",
         )
         return HttpResponseRedirect(result.redirect or self.back_url())
@@ -385,7 +391,8 @@ class BulkEditView(PanelView):
         """
         view = ListView(site=self.site, panel=self.panel)
         view.request = request
-        return view.build_queryset(request)[0]
+        queryset = view.build_queryset(request)[0]
+        return self.permissions.filter_queryset(request, queryset, "change")
 
     # ── the picker ──────────────────────────────────────────────────────────
 

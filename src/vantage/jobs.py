@@ -643,9 +643,13 @@ def _execute(job: VantageJob) -> None:
 
     job.errors = errors
     if denied is not None:
+        # Chunks before the refusal are already committed, so they are audited too.
+        if job.succeeded > 0:
+            _log(job, request, panel, action)
         raise JobDenied(denied)
     _finish(job, VantageJob.Status.SUCCEEDED)
-    _log(job, request, panel, action)
+    if job.succeeded > 0:
+        _log(job, request, panel, action)
 
 
 def _rehydrate(job: VantageJob):
@@ -708,7 +712,12 @@ def _resolve_queryset(panel, action, request, job: VantageJob):
     view = ListView(site=_site_for(panel), panel=panel)
     view.request = request
     queryset, *_rest = view.build_queryset(request)
-    return selection_from_payload(job.selection or {}).apply(queryset)
+    queryset = selection_from_payload(job.selection or {}).apply(queryset)
+    if action.permission is not None:
+        from vantage.permissions import get_permissions
+
+        queryset = get_permissions().filter_queryset(request, queryset, action.permission)
+    return queryset
 
 
 #: One whole sentence per permission verb rather than one sentence with the verb
@@ -737,6 +746,18 @@ def _refusal(request, panel, action, job, *, reload_user: bool = True) -> str | 
         if actor is None:
             return str(_("The account that started this job is gone or has been disabled."))
         request.user = actor
+    if getattr(action, "undo_fields", None):
+        from vantage import approvals
+
+        held = set(approvals.guarded_for(request, panel)).intersection(action.undo_fields)
+        if held:
+            return str(
+                _("%(actor)s may no longer change %(records)s without approval.")
+                % {
+                    "actor": job.actor_repr or _("The actor"),
+                    "records": panel.get_label_plural().lower(),
+                }
+            )
     if action.permission is None:
         return None
     if get_permissions().has_model_perm(request, panel.model, action.permission):
@@ -785,6 +806,10 @@ def _site_for(panel):
     return default_site
 
 
+class _ActionFailed(Exception):
+    """An action returned ``ActionResult(level="error")`` instead of raising."""
+
+
 def _attempt(db: str | None, work: Callable[[], Any]) -> tuple[Any, str | None]:
     """Run ``work`` in its own transaction; return its value, or why it failed.
 
@@ -797,7 +822,12 @@ def _attempt(db: str | None, work: Callable[[], Any]) -> tuple[Any, str | None]:
 
     try:
         with transaction.atomic(using=db):
-            return work(), None
+            value = work()
+            # An action that reports failure by returning an error (a protected delete
+            # does) has not raised, so roll the chunk back and count it as failed.
+            if getattr(value, "level", None) == "error":
+                raise _ActionFailed(str(getattr(value, "message", "")))
+            return value, None
     except ValidationError as exc:
         return None, "; ".join(exc.messages)
     # Broad on purpose: the message *is* the product. Narrowing this would turn an

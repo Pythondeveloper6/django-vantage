@@ -58,6 +58,7 @@ from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 
 from vantage.inference import infer_list_link
+from vantage.sensitive import is_hashed
 from vantage.widgets import FieldKind, build_form_class, classify, infer_form_fields
 
 __all__ = [
@@ -435,9 +436,20 @@ def importable_fields(panel, request=None, permissions=None) -> list[FieldOption
     names = list(declared) if declared else infer_form_fields(model)
 
     secret = panel.get_sensitive_fields() if hasattr(panel, "get_sensitive_fields") else ()
+    rules = None
+    if request is not None:
+        from vantage import fieldperms
+
+        rules = fieldperms.access(request, panel)
     options: list[FieldOption] = []
     for name in names:
         if name in readonly or name in excluded:
+            continue
+        # Hidden and read-only for this person: a column naming either is not written.
+        if rules is not None and not rules.can_change(name):
+            continue
+        # A hashed value cannot be set from a cell: it would be stored as plain text.
+        if name in secret and is_hashed(model, name):
             continue
         field = _model_field(model, name)
         if field is None:
