@@ -153,3 +153,32 @@ def record_label(obj) -> str:
     from vantage.sensitive import safe_str
 
     return safe_str(obj)
+
+
+@register.simple_tag(name="record_notes_enabled")
+def record_notes_enabled() -> bool:
+    """Whether record-level internal notes are enabled."""
+    from vantage import notes
+
+    return notes.enabled()
+
+
+@register.simple_tag(name="record_notes_for")
+def record_notes_for(obj) -> list:
+    """Return internal notes attached to ``obj``, newest first."""
+    if obj is None or getattr(obj, "pk", None) is None:
+        return []
+    from vantage import notes
+
+    return notes.notes_for(type(obj), obj.pk)
+
+
+@register.simple_tag(takes_context=True, name="can_delete_note")
+def can_delete_note(context, note) -> bool:
+    """Whether the current request's user may delete ``note``."""
+    request = context.get("request")
+    if request is None or note is None:
+        return False
+    from vantage import notes
+
+    return notes.can_delete(request, note)

@@ -77,6 +77,8 @@ DEFAULT_EXCLUDE: frozenset[str] = frozenset(
         # could widen. Identities are managed with `manage.py vantage_agent`.
         "vantage.agentidentity",
         "vantage.agentrun",
+        # Internal record notes are managed via the record detail page's note endpoints.
+        "vantage.recordnote",
     }
 )
 

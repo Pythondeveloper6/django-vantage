@@ -33,22 +33,33 @@ from __future__ import annotations
 from typing import Any
 
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import router, transaction
-from django.http import HttpResponseRedirect
+from django.http import Http404, HttpResponseRedirect
+from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from django.utils.decorators import method_decorator
 from django.utils.translation import gettext_lazy as _
+from django.views.decorators.csrf import csrf_protect
 
-from vantage import listprefs, records
+from vantage import listprefs, notes, records
 from vantage.actions import Selection
-from vantage.formviews import PanelFormView, _control_class, get_by_pk_or_404
+from vantage.formviews import PanelFormView, _control_class, get_by_pk_or_404, get_record
+from vantage.models import RecordNote
 from vantage.sensitive import safe_str
 from vantage.views import ListView, PanelView
 from vantage.widgets import FieldKind, classify
 
-__all__ = ["BulkEditView", "DuplicateView", "RowActionView", "build_urls"]
+__all__ = [
+    "BulkEditView",
+    "DuplicateView",
+    "RecordNoteCreateView",
+    "RecordNoteDeleteView",
+    "RowActionView",
+    "build_urls",
+]
 
 
 def _with_query(path: str, request) -> str:
@@ -462,6 +473,65 @@ class BulkEditView(PanelView):
         return context
 
 
+# ── record notes ────────────────────────────────────────────────────────────
+
+
+@method_decorator(csrf_protect, name="dispatch")
+class RecordNoteCreateView(PanelView):
+    """Create an internal note attached to a single record."""
+
+    required_action = "view"
+
+    def detail_url(self, pk) -> str:
+        return reverse(f"vantage:{self.panel.slug}-detail", args=[pk])
+
+    def get(self, request, *args, **kwargs):
+        if not notes.enabled():
+            raise Http404
+        return HttpResponseRedirect(self.detail_url(self.kwargs["pk"]))
+
+    def post(self, request, *args, **kwargs):
+        if not notes.enabled():
+            raise Http404
+        obj = get_record(request, self.panel, self.permissions, self.kwargs["pk"], "view")
+        try:
+            notes.add_note(request, self.panel, obj, request.POST.get("body", ""))
+        except ValidationError as exc:
+            messages.error(request, " ".join(exc.messages))
+        else:
+            messages.success(request, _("Note added."))
+        return HttpResponseRedirect(self.detail_url(obj.pk))
+
+
+@method_decorator(csrf_protect, name="dispatch")
+class RecordNoteDeleteView(PanelView):
+    """Delete an internal note attached to a single record."""
+
+    required_action = "view"
+
+    def detail_url(self, pk) -> str:
+        return reverse(f"vantage:{self.panel.slug}-detail", args=[pk])
+
+    def get(self, request, *args, **kwargs):
+        if not notes.enabled():
+            raise Http404
+        return HttpResponseRedirect(self.detail_url(self.kwargs["pk"]))
+
+    def post(self, request, *args, **kwargs):
+        if not notes.enabled():
+            raise Http404
+        obj = get_record(request, self.panel, self.permissions, self.kwargs["pk"], "view")
+        note = get_object_or_404(
+            RecordNote,
+            pk=self.kwargs["note_id"],
+            model_label=self.panel.model._meta.label_lower,
+            object_id=str(obj.pk),
+        )
+        notes.delete_note(request, note)
+        messages.success(request, _("Note deleted."))
+        return HttpResponseRedirect(self.detail_url(obj.pk))
+
+
 # ── mounting ────────────────────────────────────────────────────────────────
 
 
@@ -494,6 +564,16 @@ def build_urls(site) -> list:
                     f"{prefix}<path:pk>/action/",
                     RowActionView.as_view(site=site, panel=panel),
                     name=f"{panel.slug}-row-action",
+                ),
+                path(
+                    f"{prefix}<path:pk>/notes/",
+                    RecordNoteCreateView.as_view(site=site, panel=panel),
+                    name=f"{panel.slug}-note-create",
+                ),
+                path(
+                    f"{prefix}<path:pk>/notes/<int:note_id>/delete/",
+                    RecordNoteDeleteView.as_view(site=site, panel=panel),
+                    name=f"{panel.slug}-note-delete",
                 ),
             ]
         )

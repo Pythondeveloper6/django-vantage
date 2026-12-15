@@ -126,8 +126,8 @@ def build(site) -> list:
     urlpatterns.extend(importviews.build_import_urls(site))
     # Same reason, same place: '_inline' is not a primary key.
     urlpatterns.extend(inline.build_urls(site))
-    # And again: 'duplicate' and 'action' are suffixes on a record route, so they must
-    # be declared before the bare '<path:pk>' that would otherwise swallow them.
+    # And again: 'duplicate', 'action' and 'notes' are suffixes on a record route, so they
+    # must be declared before the bare '<path:pk>' that would otherwise swallow them.
     urlpatterns.extend(recordviews.build_urls(site))
     # And '_kanban' — the board's move endpoint — for the same reason.
     urlpatterns.extend(listviews.build_urls(site))

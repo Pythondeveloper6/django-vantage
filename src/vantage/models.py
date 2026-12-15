@@ -103,6 +103,7 @@ __all__ = [
     "FieldPermission",
     "ListPreference",
     "NavConfiguration",
+    "RecordNote",
     "ReportRun",
     "ReportSubscription",
     "SavedView",
@@ -2072,3 +2073,44 @@ class AgentRun(models.Model):
 
     def __str__(self) -> str:
         return f"{self.identity_id}:{self.run_key}"
+
+
+# ── record notes ────────────────────────────────────────────────────────────
+
+
+class RecordNote(models.Model):
+    """An internal staff note attached to any registered record.
+
+    Keyed by ``model_label`` (``"app.model"``) and ``object_id`` (``str(pk)``) rather
+    than a ``ContentType`` foreign key so notes remain addressable even if a model's
+    content type changes or is inspected without joining ``django_content_type``.
+    """
+
+    model_label = models.CharField(max_length=120)
+    object_id = models.CharField(max_length=255)
+    author = models.ForeignKey(
+        django_settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    body = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = _("record note")
+        verbose_name_plural = _("record notes")
+        ordering = ["-created_at", "-pk"]
+        indexes = [
+            models.Index(
+                fields=["model_label", "object_id", "-created_at"],
+                name="vantage_note_obj_crt_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        snippet = self.body.strip().splitlines()[0][:60] if self.body.strip() else ""
+        prefix = f"{self.model_label}#{self.object_id}"
+        return f"{prefix}: {snippet}" if snippet else prefix
