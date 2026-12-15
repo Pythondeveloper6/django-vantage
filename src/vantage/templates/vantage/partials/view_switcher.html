@@ -1,4 +1,4 @@
-{% load static vantage i18n %}{% comment %}
+{% load vantage i18n %}{% comment %}
   The list-view switcher: a segmented control of plain links.
 
   Links rather than buttons, because each choice is a different URL — ?view=kanban is
@@ -6,7 +6,6 @@
   the element that already means "go there". aria-current marks the one on screen.
   Only the views this model supports are listed; with one, the control is not drawn.
 {% endcomment %}
-<link rel="stylesheet" href="{% static 'vantage/vantage-listviews.css' %}">
 <nav class="v-viewswitch" aria-label="{% translate "View as" %}">
   {% for mode in list_modes %}
     <a class="v-viewswitch-option" href="{{ mode.url }}"

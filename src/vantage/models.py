@@ -1,8 +1,11 @@
-"""The six things Vantage stores: its settings, its sidebar, what people did, how they
-look, how each list is tuned, and what is still running.
+"""Database models owned by Vantage.
 
 Vantage configures itself from ``settings.VANTAGE``, so owning tables at all is a
-decision that has to be justified once per table. Six earn it.
+decision that has to be justified once per table. Each model below backs a feature that
+cannot live in static settings alone — settings overrides, navigation, audit logging,
+saved views, per-list preferences, dashboard layouts, background jobs, undo snapshots,
+two-factor devices, webhooks, scheduled reports, approval requests, field permissions,
+elevated access grants, and AI-agent identities and runs.
 
 **The settings cascade.** A project owner states their settings in
 ``settings.VANTAGE``; the person who actually runs the panel day to day is usually not
@@ -92,10 +95,16 @@ __all__ = [
     "ALLOWED_UPLOAD_SUFFIXES",
     "MAX_UPLOAD_BYTES",
     "SETTING_COLUMNS",
+    "AgentIdentity",
+    "AgentRun",
     "ChangeRequest",
     "DashboardLayout",
+    "ElevatedAccess",
+    "FieldPermission",
     "ListPreference",
     "NavConfiguration",
+    "ReportRun",
+    "ReportSubscription",
     "SavedView",
     "SavedViewGrant",
     "SavedViewUserState",
@@ -552,6 +561,7 @@ class VantageLogEntry(models.Model):
             # The audit page's default order, and its "what did this person do" filter.
             models.Index(fields=["-created_at"], name="vantage_log_recent_idx"),
             models.Index(fields=["actor", "-created_at"], name="vantage_log_actor_idx"),
+            models.Index(fields=["agent", "-created_at"], name="vantage_log_agent_crt_idx"),
         ]
 
     def __str__(self) -> str:
@@ -733,13 +743,19 @@ class SavedView(models.Model):
             models.Index(fields=["owner", "model_label"], name="vantage_view_owner_idx"),
         ]
         constraints = [
-            # Two views called "Unpaid" on the same list page is a support ticket, not
-            # a feature. Scoped per owner, so your name for a view never collides with
-            # someone else's.
+            # Two constraints rather than one, because SQL treats NULLs as distinct and
+            # a single UniqueConstraint over (owner, model_label, name) would therefore
+            # police owned views and let ownerless views multiply unnoticed.
             models.UniqueConstraint(
                 fields=["owner", "model_label", "name"],
-                name="vantage_view_unique_name_per_owner",
-            )
+                condition=models.Q(owner__isnull=False),
+                name="vantage_view_unique_name_owned",
+            ),
+            models.UniqueConstraint(
+                fields=["model_label", "name"],
+                condition=models.Q(owner__isnull=True),
+                name="vantage_view_unique_name_unowned",
+            ),
         ]
 
     def __str__(self) -> str:
@@ -1326,6 +1342,7 @@ class WebhookDelivery(models.Model):
         indexes = [
             models.Index(fields=["webhook", "-created_at"], name="vantage_whd_hook_idx"),
             models.Index(fields=["status", "next_attempt_at"], name="vantage_whd_due_idx"),
+            models.Index(fields=["status", "created_at"], name="vantage_whdel_status_crt_idx"),
         ]
 
     def __str__(self) -> str:
@@ -2046,6 +2063,9 @@ class AgentRun(models.Model):
         verbose_name_plural = _("agent runs")
         ordering = ["-started_at", "-pk"]
         default_permissions = ()
+        indexes = [
+            models.Index(fields=["-started_at"], name="vantage_arun_started_idx"),
+        ]
         constraints = [
             models.UniqueConstraint(fields=["identity", "run_key"], name="vantage_agent_run_unique")
         ]

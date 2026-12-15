@@ -20,8 +20,6 @@ What that means in practice:
   since the last release). See [API stability](api-stability.md). Pin an exact version
   (`django-vantage==0.3.0b1`) while it is pre-1.0, and run
   `manage.py vantage_upgrade_check` before upgrading.
-- **Several features are declared but not wired up.** They are listed below rather than
-  glossed over.
 
 Use it on internal tools and back-offices. It has not yet been through an independent
 security audit or a published large-deployment validation; read the
@@ -124,16 +122,16 @@ features now. See [Editable inlines](forms.md#editable-inlines),
 [Overriding a widget](forms.md#overriding-a-widget).
 
 **The JSON API is built.** [`vantage.api`](api.md) is a full read/write API over every
-registered panel — cursor pagination, optimistic concurrency, the same permission and
-validation path the HTML pages use. It has no file-upload endpoint (a JSON body cannot
-carry binary data) and no bulk-action, saved-view or import/export endpoints yet; see
-[what it does not do](api.md#what-this-api-does-not-do) for the current edge.
+registered panel — cursor pagination, optimistic concurrency, bulk actions, saved views,
+import/export, file uploads, and the same permission and validation path the HTML pages
+use. See [the JSON API documentation](api.md) for the full endpoint surface and current
+limits.
 
 ### Deliberately not done
 
 | | Why |
 |---|---|
-| **Authentication itself** | Vantage ships *styled* sign-in, sign-out and change-password views over `django.contrib.auth`'s own forms, and no more. Password reset, MFA and SSO are the auth stack's job |
+| **Authentication itself** | Vantage ships *styled* sign-in, sign-out and change-password views over `django.contrib.auth`'s own forms. Password reset (`PASSWORD_RESET`), TOTP two-factor sign-in (`TWO_FACTOR`), and SSO role mapping (`SSO`) are built in as opt-in features; identity providers, WebAuthn/passkeys and full SSO protocol handling remain your auth stack's job |
 | **Row history** | Vantage's audit log records what a *person did in the panel* (and, opt-in per model, saves made outside it via `TRACK_EXTERNAL_CHANGES`, with no extra table or migration in your app). Row history means a model and a migration in **your** app and roughly double the write volume; django-simple-history is the right tool, and it is soft-detected and rendered alongside when you have chosen it |
 | **`raw_id_fields`, `autocomplete_fields`, `filter_horizontal` / `filter_vertical`** | The relation widget already searches above 50 rows. These are three names for one behaviour |
 | **`prepopulated_fields`** | Slug prepopulation |
@@ -170,11 +168,14 @@ ship in the wheel. `collectstatic` is the whole deployment story for assets.
 
 ## Does it need a database table?
 
-It creates four (plus one for background jobs), for site configuration, the audit log,
-saved views and per-list preferences. Each is optional in practice: if the table is
-missing, the layer that uses it silently falls back to what the code says. That is not
-laziness — a settings layer that raises when its own table is absent makes the migration
-that would create the table impossible to run.
+It creates 20 tables — covering site and navigation configuration, the audit log, saved
+views (with grants and user state), per-list preferences, dashboard layouts, background
+jobs, undo snapshots, two-factor devices and recovery codes, webhooks and deliveries,
+scheduled reports and runs, approval requests, field permissions, elevated access grants,
+and AI-agent identities and runs. Each is optional in practice: if a table is missing,
+the layer that uses it silently falls back to what the code says. That is not laziness —
+a settings layer that raises when its own table is absent makes the migration that would
+create the table impossible to run.
 
 ## Which optional packages does it use?
 

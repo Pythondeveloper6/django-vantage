@@ -26,7 +26,7 @@
   // Tags dropped together with everything inside them.
   var DROP_WITH_CONTENT = { SCRIPT: 1, STYLE: 1, TEMPLATE: 1, IFRAME: 1, OBJECT: 1, EMBED: 1, SVG: 1, MATH: 1 };
   var RENAME = { B: "STRONG", I: "EM" };
-  var SAFE_URL = /^(?:https?:|mailto:|tel:|[^:]*$)/i;
+  var SAFE_URL = /^(?:https?:|mailto:|tel:|(?!\/\/)[^:]*$)/i;
 
   function safeUrl(url) {
     // Control characters and spaces are stripped by browsers inside a scheme, so
@@ -230,7 +230,11 @@
   function toggleCode(surface) {
     var existing = enclosing(surface, ["CODE"]);
     if (existing) {
-      exec("insertHTML", existing.innerHTML);
+      keepSelection(surface, function () {
+        var parent = existing.parentNode;
+        while (existing.firstChild) parent.insertBefore(existing.firstChild, existing);
+        parent.removeChild(existing);
+      });
       return;
     }
     var sel = window.getSelection();
@@ -260,7 +264,11 @@
     surface.setAttribute("aria-multiline", "true");
     if (textarea.id) {
       surface.id = textarea.id + "_editor";
-      var label = document.querySelector('label[for="' + textarea.id + '"]');
+      var escapedId =
+        typeof CSS !== "undefined" && CSS.escape
+          ? CSS.escape(textarea.id)
+          : textarea.id.replace(/["\\]/g, "\\$&");
+      var label = document.querySelector('label[for="' + escapedId + '"]');
       if (label) {
         if (!label.id) label.id = textarea.id + "_label";
         surface.setAttribute("aria-labelledby", label.id);
@@ -375,8 +383,8 @@
     paint();
   }
 
-  function init() {
-    document.querySelectorAll("textarea[data-richtext]").forEach(function (textarea) {
+  function init(scope) {
+    (scope || document).querySelectorAll("textarea[data-richtext]").forEach(function (textarea) {
       if (!textarea.hasAttribute("data-richtext-ready")) {
         textarea.setAttribute("data-richtext-ready", "1");
         build(textarea);
@@ -385,8 +393,11 @@
   }
 
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
+    document.addEventListener("DOMContentLoaded", function () { init(document); });
   } else {
-    init();
+    init(document);
   }
+  document.addEventListener("vantage:content", function (event) {
+    init(event.detail && event.detail.root ? event.detail.root : document);
+  });
 })();

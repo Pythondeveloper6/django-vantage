@@ -31,8 +31,8 @@ Eleven migrations were added (`0016`–`0026`), so run `migrate` after upgrading
   signals and are never seen. Approvals still apply only to panel writes.
 - **Two-factor sign-in covers the panel.** Django's admin is held to it only when
   `vantage.twofactor.AdminTwoFactorMiddleware` is installed (`check --deploy` warns,
-  `vantage.W095`), and other login views not at all. One authenticator per person,
-  TOTP only.
+  `vantage.W095`), and other login views not at all. TOTP only (multiple authenticator
+  devices per person are supported, but not WebAuthn/passkeys).
 - **Webhooks are global.** A hook receives every model's changes across all tenants, so
   treat `vantage.manage_webhooks` as superuser-equivalent in a multi-tenant project.
   Delivery is at least once and unordered, and the signing secret is stored as is, since

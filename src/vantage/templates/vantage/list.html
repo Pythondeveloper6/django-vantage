@@ -1,6 +1,8 @@
 {% extends "vantage/base.html" %}
 {% load static vantage vantage_inline vantage_slots i18n %}
 
+{% block head %}{% if list_modes or not list_mode.is_table %}<link rel="stylesheet" href="{% static 'vantage/vantage-listviews.css' %}">{% endif %}{% endblock %}
+
 {% block content %}
 {% comment %}
   Resolved once, then handed to every tag that needs it. The allowlist behind it walks
@@ -119,7 +121,6 @@
   honours the search and the filters without knowing they exist.
 {% endcomment %}
 {% if not list_mode.is_table %}
-  <link rel="stylesheet" href="{% static 'vantage/vantage-listviews.css' %}">
   {% include list_mode.template %}
 {% else %}
 {% comment %}
@@ -380,7 +381,7 @@
     without anything looking wrong.
   {% endcomment %}
   <form id="v-inline-form" class="v-inline-form" data-inline-sink
-        aria-hidden="true" onsubmit="return false"></form>
+        aria-hidden="true"></form>
 
   {% comment %}
     The changeset bar. Persistent rather than a toast: it is the review step, and a

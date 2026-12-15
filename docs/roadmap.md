@@ -1,12 +1,12 @@
 # Roadmap
 
-Everything that was on this page is built and waiting for the next release. Each item
-links to its documentation, and the [changelog](https://github.com/Pythondeveloper6/django-vantage/blob/main/CHANGELOG.md)
-lists the details and the known limitations. Ideas and use cases for what comes after
-are welcome in the
+Everything previously listed on this roadmap shipped in `0.3.0b1`. Each item below links
+to its documentation, and the [changelog](https://github.com/Pythondeveloper6/django-vantage/blob/main/CHANGELOG.md)
+lists the details and known limitations. Ideas and use cases for what comes next are
+welcome in the
 [issue tracker](https://github.com/Pythondeveloper6/django-vantage/issues).
 
-## In the next release
+## Shipped in 0.3.0b1
 
 ### Records
 

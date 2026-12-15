@@ -127,13 +127,20 @@
     field.classList.add("v-md-field");
   }
 
-  function init() {
-    document.querySelectorAll("textarea[data-markdown]").forEach(buildToolbar);
+  function init(scope) {
+    (scope || document).querySelectorAll("textarea[data-markdown]").forEach(function (field) {
+      if (field.hasAttribute("data-markdown-ready")) return;
+      field.setAttribute("data-markdown-ready", "1");
+      buildToolbar(field);
+    });
   }
 
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
+    document.addEventListener("DOMContentLoaded", function () { init(document); });
   } else {
-    init();
+    init(document);
   }
+  document.addEventListener("vantage:content", function (event) {
+    init(event.detail && event.detail.root ? event.detail.root : document);
+  });
 })();

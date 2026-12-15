@@ -429,8 +429,8 @@ The [documentation](https://pythondeveloper6.github.io/django-vantage/) covers e
 feature; the [settings reference](https://pythondeveloper6.github.io/django-vantage/settings/)
 lists every `VANTAGE` key, and [API stability](https://pythondeveloper6.github.io/django-vantage/api-stability/)
 says what is frozen. History with point-in-time restore, approvals, two-factor sign-in,
-field permissions, scheduled reports, webhooks, the phone layout, access review and
-break-glass access have all shipped since the last published release; what is next is
+field permissions, scheduled reports, webhooks, the phone layout, access review,
+break-glass access and AI-agent access all shipped in `0.3.0b1`; what is next is
 on the [roadmap](https://pythondeveloper6.github.io/django-vantage/roadmap/).
 
 ## Security
@@ -454,7 +454,7 @@ and the [FAQ's honest list](https://pythondeveloper6.github.io/django-vantage/fa
 
 Python 3.12, 3.13, 3.14 · Django 5.2 LTS, 6.0, 6.1
 
-Django is the only runtime dependency. No Node.js — assets ship prebuilt.
+Django and `nh3` (for HTML sanitisation) are the only runtime dependencies. No Node.js — assets ship prebuilt.
 django-guardian, django-rules and django-simple-history are used if present, never required.
 
 ## Try the demo

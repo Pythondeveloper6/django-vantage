@@ -160,6 +160,7 @@
       row.setAttribute("data-inline-new", "");
       reveal(row);
       refresh();
+      row.dispatchEvent(new CustomEvent("vantage:content", { bubbles: true, detail: { root: row } }));
 
       var first = row.querySelector("input:not([type=hidden]):not([disabled]), select, textarea");
       if (first) first.focus();
