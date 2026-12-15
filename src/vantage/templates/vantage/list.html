@@ -66,6 +66,17 @@
      {% if inline.enabled and rows %}data-inline data-inline-save-url="{{ inline.save_url }}" data-inline-validate-url="{{ inline.validate_url }}"{% endif %}
      {% if list_prefs %}data-col-width-min="{{ list_prefs.column_width_min }}" data-col-width-max="{{ list_prefs.column_width_max }}"{% endif %}>
 
+{% if list_tabs %}
+  <nav class="v-list-tabs" aria-label="{% translate "Quick filters" %}">
+    {% for tab in list_tabs %}
+      <a class="v-list-tab{% if tab.active %} is-active{% endif %}" href="{{ tab.url }}"{% if tab.active %} aria-current="page"{% endif %}>
+        <span>{{ tab.label }}</span>
+        {% if tab.count is not None %}<span class="v-list-tab-count">{{ tab.count }}</span>{% endif %}
+      </a>
+    {% endfor %}
+  </nav>
+{% endif %}
+
 {% if searchable or rows or saved_view_write_url or timeline_field or patterns.soft_delete or has_active_filters or list_modes %}
   {% include "vantage/partials/list_toolbar.html" %}
 {% endif %}

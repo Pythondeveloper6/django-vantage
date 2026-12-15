@@ -6,10 +6,12 @@ Every view is bound to a :class:`~vantage.sites.VantageSite` at URL-build time v
 
 from __future__ import annotations
 
+import logging
 from functools import cached_property
 
 from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import PermissionDenied
+from django.db.models import Count
 from django.http import Http404, HttpResponse, HttpResponseNotAllowed, HttpResponseRedirect
 from django.utils.decorators import method_decorator
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -43,6 +45,8 @@ from vantage.safety import (
 from vantage.sensitive import REVEAL_SECONDS, may_reveal_anything
 from vantage.theme import no_flash_script, render_theme_css, resolve_preset
 from vantage.topbar import topbar_context
+
+logger = logging.getLogger(__name__)
 
 
 class _SiteSettings:
@@ -357,7 +361,8 @@ class ListView(PanelView):
         panel = self.panel
         request = self.request
 
-        queryset, base, filters, query, sort = self.build_queryset(request)
+        resolved = self.build_queryset(request)
+        queryset, base, filters, query, sort = resolved
         spec = listprefs.resolve(panel, request)
 
         if filters and spec.facets_on(request):
@@ -387,6 +392,7 @@ class ListView(PanelView):
             page_title=panel.get_label_plural(),
             list_mode=mode,
             list_modes=listviews.switcher(panel, request, mode),
+            list_tabs=self.get_list_tabs_context(request, resolved),
         )
         if mode.is_table:
             context.update(self.table_context(panel, request, queryset, sort, spec))
@@ -396,6 +402,45 @@ class ListView(PanelView):
 
         context.update(savedviews.list_context(request, panel))
         return context
+
+    def get_list_tabs_context(self, request, resolved) -> list[dict]:
+        """The pill bar: label, count, active flag and a URL that keeps the other params.
+
+        Counts come from one ``aggregate()`` over the rows *before* the tab predicate,
+        so they follow search and filters but a sibling tab never reads zero because
+        another is selected.
+        """
+        tabs = self.panel.get_list_tabs(request)
+        if not tabs:
+            return []
+        counts: dict[str, int] = {}
+        try:
+            counts = resolved.tab_base_queryset.aggregate(
+                **{f"t{i}": Count("pk", filter=tab.predicate) for i, tab in enumerate(tabs)}
+            )
+            counts = {tab.key: counts[f"t{i}"] for i, tab in enumerate(tabs)}
+        except Exception:
+            logger.warning("list_tabs counts failed for %s", self.panel, exc_info=True)
+        items = []
+        for tab in tabs:
+            params = request.GET.copy()
+            params.pop("page", None)
+            params.pop("cursor", None)
+            if tab.predicate is None:
+                params.pop(listquery.TAB_PARAM, None)
+            else:
+                params[listquery.TAB_PARAM] = tab.key
+            query = params.urlencode()
+            items.append(
+                {
+                    "key": tab.key,
+                    "label": tab.label,
+                    "count": counts.get(tab.key),
+                    "active": tab.key == resolved.tab,
+                    "url": f"?{query}" if query else "?",
+                }
+            )
+        return items
 
     def table_context(self, panel, request, queryset, sort, spec) -> dict:
         """The grid's own context: columns, the page of rows, grouping, the footer."""

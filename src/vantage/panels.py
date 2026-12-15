@@ -9,9 +9,13 @@ rather than as a single all-or-nothing fallback.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from django.db import models
+from django.db.models import Q
+from django.utils.text import slugify
 
 from vantage import inference, listprefs
 from vantage.conf import vantage_settings
@@ -38,6 +42,15 @@ GUESSED_ICONS: dict[str, str] = {
 }
 
 
+@dataclass(frozen=True)
+class ListTab:
+    """One quick-filter pill above the list. ``predicate=None`` means "everything"."""
+
+    key: str
+    label: Any  # str or a lazy translation
+    predicate: Q | None = None
+
+
 class ModelPanel:
     """Configuration for one model's presence in the panel."""
 
@@ -54,6 +67,8 @@ class ModelPanel:
     list_link: str | None = None
     list_filter: list[str] | None = None
     list_search: list[str] | None = None
+    #: Quick-filter pills: ``(label, Q | None)``, ``(key, label, Q | None)`` or ``ListTab``.
+    list_tabs: Sequence[tuple] = ()
     list_editable: list[str] | None = None
     list_per_page: int | None = None
     list_select_related: list[str] | None = None
@@ -356,6 +371,25 @@ class ModelPanel:
             columns = self.get_list_display(request)
             return inferred if inferred in columns else columns[0]
         return inferred
+
+    def get_list_tabs(self, request=None) -> list[ListTab]:
+        """``list_tabs`` normalised to :class:`ListTab`, with unique, stable keys."""
+        tabs: list[ListTab] = []
+        seen: set[str] = set()
+        for i, entry in enumerate(self.list_tabs or ()):
+            if isinstance(entry, ListTab):
+                key, label, predicate = entry.key, entry.label, entry.predicate
+            elif len(entry) == 3:
+                key, label, predicate = entry
+            else:
+                label, predicate = entry
+                key = slugify(str(label)) or f"tab-{i}"
+            base, n = key, 2
+            while key in seen:
+                key, n = f"{base}-{n}", n + 1
+            seen.add(key)
+            tabs.append(ListTab(key, label, predicate))
+        return tabs
 
     def get_list_filter(self, request=None) -> list:
         # Never a sensitive path, whoever declared it: a filter is an oracle — ticking

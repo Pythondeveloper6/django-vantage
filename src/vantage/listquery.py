@@ -42,7 +42,10 @@ __all__ = [
 TREE_NEUTRAL_PARAMS = frozenset({"page", "trash", "flat", "_facets", "view", "by"})
 
 
-class ListQuery(NamedTuple):
+TAB_PARAM = "_tab"
+
+
+class _Resolved(NamedTuple):
     """The resolved list request.
 
     A tuple rather than a bare queryset because two callers need the working: the facet
@@ -62,6 +65,19 @@ class ListQuery(NamedTuple):
     query: str
     #: ``{"path", "descending", "order_by"}``, or ``None`` when unsorted.
     sort: dict | None
+
+
+class ListQuery(_Resolved):
+    """The five-field tuple, plus the tab state.
+
+    A subclass rather than extra tuple fields so the long-standing
+    ``queryset, base, filters, query, sort = build(...)`` unpacking keeps working.
+    """
+
+    #: Key of the active tab (or the default, ``predicate is None``, tab); ``None`` if no tabs.
+    tab: str | None = None
+    #: The rows before the tab predicate, so each pill's count honours search and filters.
+    tab_base_queryset: QuerySet | None = None
 
 
 def build(panel, request, permissions, *, allow_tree: bool = True) -> ListQuery:
@@ -94,6 +110,17 @@ def build(panel, request, permissions, *, allow_tree: bool = True) -> ListQuery:
     filters = build_filters(panel, request)
     queryset = apply_filters(queryset, filters)
 
+    tab, tab_base = None, None
+    tabs = panel.get_list_tabs(request)
+    if tabs:
+        tab_base = queryset
+        chosen = next((t for t in tabs if t.key == request.GET.get(TAB_PARAM)), None)
+        chosen = chosen or next((t for t in tabs if t.predicate is None), None)
+        if chosen:
+            tab = chosen.key
+            if chosen.predicate is not None:
+                queryset = queryset.filter(chosen.predicate)
+
     sort = resolve_sort(panel, request)
     if sort:
         queryset = queryset.order_by(*sort["order_by"])
@@ -102,7 +129,9 @@ def build(panel, request, permissions, *, allow_tree: bool = True) -> ListQuery:
         # self-FK is arranged in Python once the page is fetched.
         queryset = queryset.order_by(*patterns.tree.ordering)
 
-    return ListQuery(queryset, base, filters, query, sort)
+    result = ListQuery(queryset, base, filters, query, sort)
+    result.tab, result.tab_base_queryset = tab, tab_base
+    return result
 
 
 # ── the pieces ──────────────────────────────────────────────────────────────
@@ -117,9 +146,7 @@ def _search_paths(panel, request=None) -> list[str]:
     # able to turn the search box into a guessing oracle by accident.
     paths = strip_sensitive(panel, panel.get_list_search(request))
     return [
-        cleaned
-        for path in strip_hidden(request, panel, paths)
-        if (cleaned := path.lstrip("^=@"))
+        cleaned for path in strip_hidden(request, panel, paths) if (cleaned := path.lstrip("^=@"))
     ]
 
 
