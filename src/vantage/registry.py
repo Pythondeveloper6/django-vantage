@@ -43,6 +43,9 @@ DEFAULT_EXCLUDE: frozenset[str] = frozenset(
         # a saved view routes around every permission rule in savedviews.py.
         "vantage.vantagelogentry",
         "vantage.savedview",
+        "vantage.elevatedaccess",
+        "vantage.navconfiguration",
+        "vantage.dashboardlayout",
         "vantage.savedviewgrant",
         "vantage.savedviewuserstate",
         "vantage.listpreference",

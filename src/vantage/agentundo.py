@@ -99,19 +99,24 @@ class _Row:
         }
 
 
-def undo_run(run, by_user, *, dry_run: bool = False) -> dict[str, Any]:
+def undo_run(run, by_user, *, dry_run: bool = False, request=None) -> dict[str, Any]:
     """Revert ``run``'s writes as ``by_user``. Returns the report.
 
     ``{"run", "agent", "dry_run", "reverted": [...], "skipped": [{"object", "reason"}],
     "conflicts": [{"object", "reason"}]}``. Raises :class:`vantage.agents.UndoNotAllowed`
     unless ``by_user`` is a superuser or the identity's owner. With ``dry_run`` nothing
-    is written and ``reverted`` lists what would be.
+    is written and ``reverted`` lists what would be. ``request``, when given, supplies
+    the tenant the undo runs under.
     """
+    from vantage import tenancy
     from vantage.agents import UndoNotAllowed
 
     if not _may_undo(run, by_user):
         raise UndoNotAllowed("Only a superuser or the agent's owner may undo a run.")
-    request = _request_for(by_user)
+    inner = _request_for(by_user)
+    if request is not None and tenancy.enabled():
+        tenancy.bind(inner, tenancy.current(request))
+    request = inner
     report: dict[str, Any] = {
         "run": run.run_key,
         "agent": run.identity.name,
@@ -140,9 +145,10 @@ def undo_run(run, by_user, *, dry_run: bool = False) -> dict[str, Any]:
             continue  # an approval request or decision: no change was made by it
         groups[(entry.content_type_id, entry.object_id)].append(entry)
 
-    for (_ct, _pk), group in groups.items():
-        bucket, item = _undo_object(request, run, group, dry_run)
-        report[bucket].append(item)
+    with tenancy.tenant_context(request):
+        for (_ct, _pk), group in groups.items():
+            bucket, item = _undo_object(request, run, group, dry_run)
+            report[bucket].append(item)
     return report
 
 

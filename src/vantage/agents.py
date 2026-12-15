@@ -235,6 +235,10 @@ def authenticate_bearer(request):
 
     if hasattr(request, tenancy.REQUEST_ATTR):
         delattr(request, tenancy.REQUEST_ATTR)
+    # Field rules cached for the session user must not carry over to the service user.
+    from vantage import fieldperms
+
+    fieldperms.forget(request)
     request._vantage_run_key = _run_key(request)
     # A client-named run is created now; otherwise only a write (or audit) needs one.
     if request.META.get("HTTP_X_VANTAGE_RUN", "").strip() or request.method not in (
@@ -495,11 +499,11 @@ class UndoNotAllowed(PermissionError):
     """Only a superuser or the identity's owner may undo a run."""
 
 
-def undo_run(run, by_user, *, dry_run: bool = False) -> dict:
+def undo_run(run, by_user, *, dry_run: bool = False, request=None) -> dict:
     """Revert what an agent run changed. See :mod:`vantage.agentundo`."""
     from vantage import agentundo
 
-    return agentundo.undo_run(run, by_user, dry_run=dry_run)
+    return agentundo.undo_run(run, by_user, dry_run=dry_run, request=request)
 
 
 # ── labels ──────────────────────────────────────────────────────────────────
@@ -522,13 +526,35 @@ def _is_api(callback) -> bool:
     return isinstance(view_class, type) and issubclass(view_class, ApiView)
 
 
-def csrf_response(request):
-    """Run Django's CSRF check by hand. ``None`` if it passes (or is not installed)."""
-    if "django.middleware.csrf.CsrfViewMiddleware" not in django_settings.MIDDLEWARE:
-        return None
-    from django.middleware.csrf import CsrfViewMiddleware
+_CSRF_CLASSES: dict = {}
 
-    return CsrfViewMiddleware(lambda r: HttpResponse()).process_view(request, None, (), {})
+
+def _csrf_middleware_class():
+    """The installed CsrfViewMiddleware subclass (a project may swap in its own), or None."""
+    from django.middleware.csrf import CsrfViewMiddleware
+    from django.utils.module_loading import import_string
+
+    key = tuple(django_settings.MIDDLEWARE)
+    if key not in _CSRF_CLASSES:
+        found = None
+        for path in key:
+            try:
+                candidate = import_string(path)
+            except ImportError:
+                continue
+            if isinstance(candidate, type) and issubclass(candidate, CsrfViewMiddleware):
+                found = candidate
+                break
+        _CSRF_CLASSES[key] = found
+    return _CSRF_CLASSES[key]
+
+
+def csrf_response(request):
+    """Run the installed CSRF middleware's check by hand; ``None`` if it passes or none is."""
+    middleware = _csrf_middleware_class()
+    if middleware is None:
+        return None
+    return middleware(lambda r: HttpResponse()).process_view(request, None, (), {})
 
 
 def _confined(view):

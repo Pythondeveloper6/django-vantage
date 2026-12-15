@@ -62,7 +62,7 @@ from django.middleware.csrf import get_token
 from django.urls import NoReverseMatch, path, reverse
 from django.views import View
 
-from vantage import concurrency, dryrun, fieldperms, formviews, listquery
+from vantage import concurrency, dryrun, fieldperms, formviews, listquery, security
 from vantage.inline import form_errors, json_to_form_data
 from vantage.optimizer import plan_related
 from vantage.pagination import (
@@ -72,7 +72,6 @@ from vantage.pagination import (
     with_total_ordering,
 )
 from vantage.permissions import get_permissions
-from vantage.sensitive import safe_str
 from vantage.serialize import (
     field_schema,
     filter_payload,
@@ -289,9 +288,17 @@ class WriteBody:
         try:
             if request.method == "POST":
                 return request.POST, request.FILES
-            return request.parse_file_upload(request.META, request)
+            data, files = request.parse_file_upload(request.META, request)
         except Exception as exc:  # MultiPartParserError, TooManyFilesSent, ...
             raise BadRequest(f"The multipart body could not be read: {exc}") from exc
+        # PanelSecurityMiddleware screens request.FILES; a PUT/PATCH body is parsed here,
+        # after it, so screen it the same way.
+        for key in files:
+            for upload in files.getlist(key):
+                problems = security.inspect_upload(upload)
+                if problems:
+                    raise BadRequest("; ".join(problems))
+        return data, files
 
     def require_fields(self) -> dict[str, Any]:
         if not self.has_fields:
@@ -455,14 +462,6 @@ class ApiView(View):
             # PermissionDenied subclasses, and both belong on the same wire shape as
             # every other refusal a write can meet.
             return error_response(403, str(exc) or "You do not have permission to do that.")
-        except (ValueError, TypeError):
-            # get_object_or_404 - which vantage.formviews.get_record uses - only ever
-            # catches the model's own DoesNotExist; a primary key of the wrong *shape*
-            # (a letter in an integer pk, for instance) raises ValueError/TypeError
-            # straight out of the database layer instead, uncaught, on the HTML pages
-            # too. There it becomes Django's own 500 page; here it must not become
-            # anything but the answer a bad identifier deserves: this row is not found.
-            return error_response(404, "Not found.")
 
     def authenticate(self, request) -> None:
         """Session auth, matching the panel: signed in, and staff.
@@ -640,6 +639,7 @@ class ListCreateView(ModelApiView):
                 columns,
                 url=_detail_url(self.panel, obj),
                 html_url=_html_detail_url(self.panel, obj),
+                label=fieldperms.safe_label(request, obj, self.panel.site),
             )
             for obj in page.object_list
         ]
@@ -752,8 +752,19 @@ class ListCreateView(ModelApiView):
 class RecordDetailView(ModelApiView):
     """``GET`` one record. ``PUT``/``PATCH`` it. ``DELETE`` it."""
 
+    def _record(self, request, action: str):
+        # get_object_or_404 only catches DoesNotExist; a pk of the wrong shape (a letter
+        # in an integer pk) raises ValueError/TypeError from the database layer. Only
+        # that lookup is mapped to 404, so a bug in a form, action or hook still surfaces.
+        try:
+            return formviews.get_record(
+                request, self.panel, self.permissions, self.kwargs["pk"], action
+            )
+        except (ValueError, TypeError) as exc:
+            raise Http404("Not found.") from exc
+
     def get(self, request, *args, **kwargs):
-        obj = formviews.get_record(request, self.panel, self.permissions, self.kwargs["pk"], "view")
+        obj = self._record(request, "view")
         return json_response(_record_payload(self.panel, obj, request))
 
     def routes_through_approval(self, request) -> bool:
@@ -767,9 +778,7 @@ class RecordDetailView(ModelApiView):
         return self._write(request, partial=True)
 
     def delete(self, request, *args, **kwargs):
-        obj = formviews.get_record(
-            request, self.panel, self.permissions, self.kwargs["pk"], "delete"
-        )
+        obj = self._record(request, "delete")
         cascade = formviews.collect_cascade(obj)
         from vantage import agents
 
@@ -804,9 +813,7 @@ class RecordDetailView(ModelApiView):
     # ── update / partial update ────────────────────────────────────────────
 
     def _write(self, request, *, partial: bool):
-        obj = formviews.get_record(
-            request, self.panel, self.permissions, self.kwargs["pk"], "change"
-        )
+        obj = self._record(request, "change")
         body = WriteBody(request)
         submitted = body.require_fields()
 
@@ -876,7 +883,7 @@ class RecordDetailView(ModelApiView):
                 conflict={
                     "pk": json_value(stale.obj.pk),
                     "version": stale.token,
-                    "label": safe_str(stale.obj, self.panel.site),
+                    "label": fieldperms.safe_label(request, stale.obj, self.panel.site),
                     # ``submitted`` was checked against the editable names above, so
                     # nothing hidden from this caller can be in the diff.
                     "fields": concurrency.field_diff(
@@ -927,7 +934,7 @@ class RecordDetailView(ModelApiView):
                 conflict={
                     "pk": json_value(stale.obj.pk),
                     "version": stale.token,
-                    "label": safe_str(stale.obj, self.panel.site),
+                    "label": fieldperms.safe_label(request, stale.obj, self.panel.site),
                     "fields": concurrency.field_diff(
                         stale.obj, submitted, sensitive=self.panel.get_sensitive_fields()
                     ),

@@ -182,8 +182,12 @@ def row(
     url: str | None = None,
     html_url: str | None = None,
     depth: int | None = None,
+    label: str | None = None,
 ) -> dict[str, Any]:
     """One list row.
+
+    ``label`` is the precomputed ``display``; a caller with a request passes the
+    field-permission-aware one (:func:`vantage.fieldperms.safe_label`).
 
     ``version`` is the optimistic-lock token, and it is on every row rather than only on
     the detail response on purpose: a client that edits from a list has already read the
@@ -192,7 +196,7 @@ def row(
     """
     payload: dict[str, Any] = {
         "pk": json_value(obj.pk),
-        "display": safe_str(obj, getattr(panel, "site", None)),
+        "display": label if label is not None else safe_str(obj, getattr(panel, "site", None)),
         "url": url,
         "html_url": html_url,
         "version": concurrency.token_for(obj),

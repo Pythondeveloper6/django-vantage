@@ -368,9 +368,11 @@ class TestScopeInference:
 
     def test_an_unresolvable_tenant_model_label_is_treated_as_off(self, settings):
         """A typo in TENANT_MODEL is a check error (vantage.E061), not a 500 from
-        inside a queryset filter — see TestChecks below for the check itself."""
+        inside a queryset filter — see TestChecks below for the check itself.
+        It fails closed: tenancy stays on and every model is unresolved."""
         settings.VANTAGE = {"TENANT_MODEL": "testapp.NopeNotAModel"}
-        assert enabled() is False
+        assert enabled() is True
+        assert scope_for(TntWidget).kind is ScopeKind.UNRESOLVED
 
 
 # ── fail closed on the read path ─────────────────────────────────────────────

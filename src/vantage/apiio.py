@@ -34,6 +34,11 @@ MAX_RETURNED_ERRORS = 1000
 class ImportView(ModelApiView):
     """``POST`` a CSV as ``multipart/form-data``."""
 
+    def required_action(self, request) -> str:
+        # A POST would demand "add", but an update-only import needs only "change";
+        # _check_mode() checks the verbs the chosen mode really needs.
+        return "view"
+
     def writes_nothing(self, request) -> bool:
         # An import previews unless it says ``dry_run=false``, so a request that does
         # not commit spends no write budget and is open to an identity that needs
@@ -92,6 +97,8 @@ class ImportView(ModelApiView):
             )
         else:
             result = importer.commit(self.panel, parsed, mapping, request, self.permissions)
+            # The request itself already counted as one write.
+            agents.add_rows(request, rows=max(result.created + result.updated - 1, 0))
         return json_response(self._payload(result, mapping, parsed))
 
     @staticmethod

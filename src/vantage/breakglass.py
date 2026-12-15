@@ -50,6 +50,7 @@ from typing import Any
 
 from django.contrib.auth.models import Group, Permission
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext
@@ -292,8 +293,15 @@ def _note_use(request, answer: Elevation, perm: str) -> None:
         grant = by_pk[pk]
         if perm in (grant.used or []):
             continue
-        grant.used = [*(grant.used or []), perm]
-        ElevatedAccess.objects.filter(pk=pk).update(used=grant.used)
+        # Re-read under a row lock: two requests noting different permissions must not
+        # overwrite each other's list.
+        with transaction.atomic():
+            stored = ElevatedAccess.objects.select_for_update().filter(pk=pk).first()
+            used = list(stored.used or []) if stored is not None else list(grant.used or [])
+            if perm not in used:
+                used.append(perm)
+            grant.used = used
+            ElevatedAccess.objects.filter(pk=pk).update(used=used)
         _audit(
             request,
             grant,
@@ -652,9 +660,22 @@ def approve(request, grant_row):
     if grant_row.role_id is None and grant_row.role_repr:
         raise ValidationError(_("The role this request names has been deleted."))
     _activate(grant_row, request.user)
-    grant_row.save(
-        update_fields=["granted_by", "granted_by_repr", "granted_at", "starts_at", "expires_at"]
+    # Conditional on still being undecided, so two approvers (or an approval racing a
+    # withdrawal) cannot both win: only the one that changes a row audits and observes.
+    changed = (
+        type(grant_row)
+        .objects.filter(pk=grant_row.pk, granted_at__isnull=True, revoked_at__isnull=True)
+        .update(
+            granted_by=grant_row.granted_by,
+            granted_by_repr=grant_row.granted_by_repr,
+            granted_at=grant_row.granted_at,
+            starts_at=grant_row.starts_at,
+            expires_at=grant_row.expires_at,
+        )
     )
+    if not changed:
+        grant_row.refresh_from_db()
+        raise ValidationError(_("This request has already been decided."))
     _audit(request, grant_row, "break-glass.granted", _what(grant_row))
     _observe([grant_row])
     return grant_row

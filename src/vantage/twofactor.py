@@ -119,7 +119,7 @@ PERIOD = 30
 #: Steps either side of now that are accepted, for a phone clock a little off.
 WINDOW = 1
 #: How long the half-signed-in state lasts between the password and the code.
-PENDING_SECONDS = 300
+LOGIN_PENDING_SECONDS = 300
 #: How stale the session's cached answer to "is a second step owed?" may get.
 RECHECK_SECONDS = 60
 #: The longest a second step stays locked, however many lockouts came before.
@@ -130,7 +130,7 @@ MAX_DEVICES = 5
 
 #: How long a device that was started but not confirmed stays usable. Past this its
 #: secret is discarded the next time it is looked for and the person starts again.
-PENDING_SECONDS = 600
+ENROLMENT_PENDING_SECONDS = 600
 DEFAULT_DEVICE_NAME = "Authenticator"
 DEVICE_NAME_LENGTH = 64
 RECOVERY_CODE_COUNT = 10
@@ -407,7 +407,7 @@ def devices_for(user, *, confirmed: bool = True) -> list:
         TwoFactorDevice.objects.filter(
             user=user,
             confirmed_at__isnull=True,
-            created_at__lt=timezone.now() - timedelta(seconds=PENDING_SECONDS),
+            created_at__lt=timezone.now() - timedelta(seconds=ENROLMENT_PENDING_SECONDS),
         ).delete()
     return list(
         TwoFactorDevice.objects.filter(user=user, confirmed_at__isnull=not confirmed).order_by("pk")
@@ -828,7 +828,7 @@ def confirm_enrolment(request, device, code: object) -> tuple[Outcome, list[str]
     confirming code's step is recorded, so it cannot then be replayed at sign-in.
     """
     if device.confirmed_at is None and device.created_at < timezone.now() - timedelta(
-        seconds=PENDING_SECONDS
+        seconds=ENROLMENT_PENDING_SECONDS
     ):
         device.delete()
         return Outcome(False, "invalid"), []
@@ -949,8 +949,16 @@ def reset(request, target, device=None) -> int:
     Audited under the administrator's name. Their sessions notice on
     their next request, and are sent to enrol again if a role requires it.
     """
+    with transaction.atomic():
+        return _reset(request, target, device)
+
+
+def _reset(request, target, device) -> int:
     from vantage.models import TwoFactorDevice
 
+    # Lock the person's devices so two concurrent resets cannot both count the same
+    # "last device" and each decide it is safe to leave one behind.
+    list(TwoFactorDevice.objects.select_for_update().filter(user_id=target.pk).values_list("pk"))
     if device is not None:
         if device.user_id != target.pk or device.confirmed_at is None:
             return 0
@@ -1203,7 +1211,7 @@ def pending_user(request):
     pending = session.get(SESSION_PENDING) if session is not None else None
     if not isinstance(pending, dict):
         return None, None
-    if not 0 <= time.time() - pending.get("at", 0) < PENDING_SECONDS:
+    if not 0 <= time.time() - pending.get("at", 0) < LOGIN_PENDING_SECONDS:
         clear_pending(request)
         return None, None
     if pending.get("backend") not in django_settings.AUTHENTICATION_BACKENDS:
