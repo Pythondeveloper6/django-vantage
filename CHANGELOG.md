@@ -11,6 +11,8 @@ word *breaking*, so the log is useful either way.
 
 ## [Unreleased]
 
+## [0.3.0b2] — 2026-12-17
+
 ### Added
 
 - **Custom filter classes (`vantage.CustomFilter`)**: declare virtual or computed list filters alongside field paths in `ModelPanel.list_filter`, with single-aggregate facet counts via `predicate()` or full custom `queryset()` hooks (`vantage.E022`/`E023` checks).
@@ -948,7 +950,8 @@ Read these before deploying an alpha anywhere it matters.
 - Sensitive field names are excluded from columns, filters, search, exports and audit
   diffs.
 
-[Unreleased]: https://github.com/Pythondeveloper6/django-vantage/compare/v0.3.0b1...HEAD
+[Unreleased]: https://github.com/Pythondeveloper6/django-vantage/compare/v0.3.0b2...HEAD
+[0.3.0b2]: https://github.com/Pythondeveloper6/django-vantage/compare/v0.3.0b1...v0.3.0b2
 [0.3.0b1]: https://github.com/Pythondeveloper6/django-vantage/compare/v0.2.0a2...v0.3.0b1
 [0.2.0a2]: https://github.com/Pythondeveloper6/django-vantage/compare/v0.2.0a1...v0.2.0a2
 [0.2.0a1]: https://github.com/Pythondeveloper6/django-vantage/compare/v0.1.0a1...v0.2.0a1

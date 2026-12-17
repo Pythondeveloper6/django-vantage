@@ -29,7 +29,7 @@ Zero config to start. One line to override anything.
   <img alt="The Orders list in django-vantage: stat cards with trends, a revenue chart, a status breakdown, filters and a data grid" src="docs/assets/screenshots/orders-light.webp">
 </picture>
 
-> **Beta (`0.3.0b1`).** Feature-complete for its scope and heavily tested — more than
+> **Beta (`0.3.0b2`).** Feature-complete for its scope and heavily tested — more than
 > 5,000 tests. The API is stable apart from items marked provisional, and anything that
 > changes goes through a
 > [deprecation cycle](https://pythondeveloper6.github.io/django-vantage/api-stability/). See the
