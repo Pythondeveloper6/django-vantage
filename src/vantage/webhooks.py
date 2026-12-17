@@ -191,11 +191,56 @@ def may_manage(request) -> bool:
     user = getattr(request, "user", None)
     if user is None or not user.is_authenticated or not user.is_active:
         return False
+    from vantage import tenancy
+
+    # A hook and its delivery log span every tenant, so only a cross-tenant operator
+    # may manage them; a tenant admin would read other tenants' payloads.
+    if tenancy.enabled() and tenancy.current(request) is not tenancy.ALL_TENANTS:
+        return False
     return bool(user.is_superuser) or user.has_perm("vantage.manage_webhooks")
 
 
 def new_secret() -> str:
-    return secrets.token_urlsafe(32)
+    # 18 bytes -> 24 characters: the largest secret whose sealed form still fits the
+    # 100-character column (nonce + tag + base64 overhead), with 144 bits of entropy.
+    return secrets.token_urlsafe(18)
+
+
+_SEAL_PREFIX = "v2$"
+
+
+def _secret_context(hook: Webhook) -> str:
+    return f"vantage.webhook:{hook.pk}"
+
+
+def set_secret(hook: Webhook, plaintext: str) -> None:
+    """Store ``plaintext`` sealed and bound to this row. Saves the hook."""
+    from vantage.twofactor import seal
+
+    if hook.pk is None:
+        hook.secret = ""
+        hook.save()
+    hook.secret = seal(plaintext.encode(), _secret_context(hook))
+    hook.save(update_fields=["secret", "updated_at"])
+
+
+def reveal_secret(hook: Webhook) -> str:
+    """The signing secret in the clear. Legacy plaintext rows are read as they are.
+
+    A sealed value that no key opens (tampered, copied from another row, or its key
+    gone) yields ``""``: the delivery goes out unsigned rather than signed with
+    ciphertext, and the receiver rejects it.
+    """
+    from vantage.twofactor import open_sealed
+
+    value = hook.secret
+    if not value.startswith(_SEAL_PREFIX):
+        return value
+    try:
+        return open_sealed(value, _secret_context(hook))[0].decode()
+    except ValueError:
+        logger.error("Webhook %s: its sealed secret could not be opened.", hook.pk)
+        return ""
 
 
 # ── firing ──────────────────────────────────────────────────────────────────
@@ -250,7 +295,7 @@ def build_payload(request, event: str, obj, changes: dict, *, soft: bool = False
         "model": obj._meta.concrete_model._meta.label_lower,
         "object_id": str(obj.pk),
         "object_repr": safe_str(obj),
-        "actor": None if actor is None else {"id": actor.pk, "username": actor.get_username()},
+        "actor": None if actor is None else {"id": str(actor.pk), "username": actor.get_username()},
         "timestamp": timezone.now().isoformat(),
         "changes": {
             name: change
@@ -478,8 +523,9 @@ def _request_for(delivery: WebhookDelivery) -> tuple[bytes, dict[str, str]]:
         "X-Vantage-Delivery": str(delivery.uuid),
         "X-Vantage-Timestamp": stamp,
     }
-    if delivery.webhook.secret:
-        headers["X-Vantage-Signature"] = sign(delivery.webhook.secret, stamp, body)
+    secret = reveal_secret(delivery.webhook)
+    if secret:
+        headers["X-Vantage-Signature"] = sign(secret, stamp, body)
     return body, headers
 
 
@@ -507,7 +553,7 @@ def send_test(request, hook: Webhook) -> WebhookDelivery:
         "model": "",
         "object_id": "",
         "object_repr": "",
-        "actor": None if actor is None else {"id": actor.pk, "username": actor.get_username()},
+        "actor": None if actor is None else {"id": str(actor.pk), "username": actor.get_username()},
         "timestamp": timezone.now().isoformat(),
         "changes": {},
     }
@@ -551,7 +597,7 @@ def retry_due(*, limit: int = 200) -> int:
         .values_list("pk", flat=True)[:limit]
     )
     for pk in ids:
-        deliver(pk, inline=True)
+        deliver(pk, inline=False)
     return len(ids)
 
 

@@ -474,6 +474,8 @@ defaults are skipped.
 | `vantage.E018` | `list_select_related` names something that is not a field path, or crosses a multi-valued relation `select_related` cannot follow |
 | `vantage.E019` | `related_tabs` is set to something other than `True`, `False` or `None` |
 | `vantage.E020` | A [removed attribute](#removed-attributes) — currently only `permissions` — is still set |
+| `vantage.E022` | A `CustomFilter` in `list_filter` has no `parameter_name` |
+| `vantage.E023` | Two filters in `list_filter` share the same `parameter_name` |
 | `vantage.E070` | `list_views` is not a non-empty list, or names a view that does not exist |
 | `vantage.E071` | `list_views` names a view the model has no field for |
 | `vantage.E072` | `kanban_field` is not a local field with 2–12 choices, or a `BooleanField` |
@@ -486,6 +488,7 @@ defaults are skipped.
 | `vantage.E077` | `undo` is set to something other than `True`, `False` or `None` |
 | `vantage.E091` | `history` is set to something other than `True`, `False`, `"view"` or `None` |
 | `vantage.E092` | `history = True` while `VANTAGE["AUDIT_LOG"]` is off |
+| `vantage.E093` | `list_tabs` is not a sequence of `(label, Q \| None)`, `(key, label, Q \| None)` or `ListTab` entries |
 | `vantage.E090` | `sensitive_fields` is not a list, or names something that is not a field or attribute |
 | `vantage.W090` | `list_search`/`search_fields`, `list_filter` or `ordering` explicitly names a [sensitive field](sensitive-fields.md); it is dropped at request time |
 | `vantage.E105` | `requires_approval` is not a list of field names |

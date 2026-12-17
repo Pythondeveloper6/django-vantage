@@ -28,6 +28,7 @@ from vantage.filters import apply_filters, build_filters
 __all__ = [
     "ListQuery",
     "build",
+    "is_sortable_path",
     "resolve_sort",
     "search_q",
     "showing_trash",
@@ -41,7 +42,10 @@ __all__ = [
 TREE_NEUTRAL_PARAMS = frozenset({"page", "trash", "flat", "_facets", "view", "by"})
 
 
-class ListQuery(NamedTuple):
+TAB_PARAM = "_tab"
+
+
+class _Resolved(NamedTuple):
     """The resolved list request.
 
     A tuple rather than a bare queryset because two callers need the working: the facet
@@ -61,6 +65,19 @@ class ListQuery(NamedTuple):
     query: str
     #: ``{"path", "descending", "order_by"}``, or ``None`` when unsorted.
     sort: dict | None
+
+
+class ListQuery(_Resolved):
+    """The five-field tuple, plus the tab state.
+
+    A subclass rather than extra tuple fields so the long-standing
+    ``queryset, base, filters, query, sort = build(...)`` unpacking keeps working.
+    """
+
+    #: Key of the active tab (or the default, ``predicate is None``, tab); ``None`` if no tabs.
+    tab: str | None = None
+    #: The rows before the tab predicate, so each pill's count honours search and filters.
+    tab_base_queryset: QuerySet | None = None
 
 
 def build(panel, request, permissions, *, allow_tree: bool = True) -> ListQuery:
@@ -86,10 +103,23 @@ def build(panel, request, permissions, *, allow_tree: bool = True) -> ListQuery:
     query = request.GET.get("q", "").strip()
     if query:
         queryset = queryset.filter(search_q(panel, query, request))
+        if _search_spans_multivalued(panel, request):
+            queryset = queryset.distinct()
 
     base = queryset
     filters = build_filters(panel, request)
     queryset = apply_filters(queryset, filters)
+
+    tab, tab_base = None, None
+    tabs = panel.get_list_tabs(request)
+    if tabs:
+        tab_base = queryset
+        chosen = next((t for t in tabs if t.key == request.GET.get(TAB_PARAM)), None)
+        chosen = chosen or next((t for t in tabs if t.predicate is None), None)
+        if chosen:
+            tab = chosen.key
+            if chosen.predicate is not None:
+                queryset = queryset.filter(chosen.predicate)
 
     sort = resolve_sort(panel, request)
     if sort:
@@ -99,10 +129,35 @@ def build(panel, request, permissions, *, allow_tree: bool = True) -> ListQuery:
         # self-FK is arranged in Python once the page is fetched.
         queryset = queryset.order_by(*patterns.tree.ordering)
 
-    return ListQuery(queryset, base, filters, query, sort)
+    result = ListQuery(queryset, base, filters, query, sort)
+    result.tab, result.tab_base_queryset = tab, tab_base
+    return result
 
 
 # ── the pieces ──────────────────────────────────────────────────────────────
+
+
+def _search_paths(panel, request=None) -> list[str]:
+    from vantage.fieldperms import strip_hidden
+    from vantage.sensitive import strip_sensitive
+
+    # get_list_search already drops sensitive paths; asked again here because this is
+    # the line that builds the SQL, and a subclass overriding the getter should not be
+    # able to turn the search box into a guessing oracle by accident.
+    paths = strip_sensitive(panel, panel.get_list_search(request))
+    return [
+        cleaned for path in strip_hidden(request, panel, paths) if (cleaned := path.lstrip("^=@"))
+    ]
+
+
+def _search_spans_multivalued(panel, request=None) -> bool:
+    from vantage.introspection import resolve_path
+
+    return any(
+        hop.is_multivalued
+        for path in _search_paths(panel, request)
+        for hop in resolve_path(panel.model, path)
+    )
 
 
 def search_q(panel, query: str, request=None) -> Q:
@@ -112,18 +167,30 @@ def search_q(panel, query: str, request=None) -> Q:
     accepted on ``search_fields`` so an adopted ``ModelAdmin`` keeps working. They are
     stripped rather than honoured here, which is the pre-existing behaviour.
     """
-    from vantage.sensitive import strip_sensitive
-
     combined = Q()
-    # get_list_search already drops sensitive paths; asked again here because this is
-    # the line that builds the SQL, and a subclass overriding the getter should not be
-    # able to turn the search box into a guessing oracle by accident.
-    from vantage.fieldperms import strip_hidden
-
-    paths = strip_sensitive(panel, panel.get_list_search(request))
-    for path in strip_hidden(request, panel, paths):
-        combined |= Q(**{f"{path.lstrip('^=@')}__icontains": query})
+    for path in _search_paths(panel, request):
+        combined |= Q(**{f"{path}__icontains": query})
     return combined
+
+
+def is_sortable_path(model, path: str) -> bool:
+    """Whether ``path`` resolves completely to a concrete single-valued field."""
+    from django.contrib.contenttypes.fields import GenericForeignKey
+    from django.db.models.constants import LOOKUP_SEP
+
+    from vantage.introspection import resolve_path
+
+    hops = resolve_path(model, path)
+    if not hops or LOOKUP_SEP.join(hop.name for hop in hops) != path:
+        return False
+    if any(hop.is_multivalued for hop in hops):
+        return False
+    if not all(hop.is_joinable for hop in hops[:-1]):
+        return False
+    terminal = hops[-1].field
+    if isinstance(terminal, GenericForeignKey):
+        return False
+    return bool(getattr(terminal, "concrete", False))
 
 
 def resolve_sort(panel, request, allowed: list[str] | None = None) -> dict | None:
@@ -138,8 +205,6 @@ def resolve_sort(panel, request, allowed: list[str] | None = None) -> dict | Non
     return, so a client can sort by anything it can read — the rule is the same one
     ("only what is on screen"), applied to a screen the client chose.
     """
-    from vantage.introspection import resolve_path
-
     raw = request.GET.get("sort", "").strip()
     if not raw:
         return None
@@ -149,8 +214,7 @@ def resolve_sort(panel, request, allowed: list[str] | None = None) -> dict | Non
     if path not in (panel.get_list_display(request) if allowed is None else allowed):
         return None
 
-    hops = resolve_path(panel.model, path)
-    if not hops or any(hop.is_multivalued for hop in hops):
+    if not is_sortable_path(panel.model, path):
         return None
 
     from vantage.sensitive import is_sensitive_path

@@ -892,7 +892,11 @@ SVG_HAZARDS: tuple[tuple[re.Pattern[bytes], str], ...] = (
         "an animation that writes an event handler",
     ),
     (re.compile(rb"(?:java|vb)script:", re.IGNORECASE), "a javascript: URL"),
-    (re.compile(rb"data:[^,;]*(?:html|xml|svg)", re.IGNORECASE), "an embedded data: document"),
+    (
+        re.compile(rb"data:[^,;]*(?:html|xml|svg|javascript|ecmascript)", re.IGNORECASE),
+        "an embedded data: document",
+    ),
+    (re.compile(rb"<\?\s*xml-stylesheet\b", re.IGNORECASE), "an XML stylesheet"),
     (
         re.compile(
             rb"<\s*(?:[\w.\-]+:)?(?:foreignObject|iframe|embed|object|handler|listener)\b",
@@ -920,6 +924,44 @@ def _decoded_markup(payload: bytes) -> str:
     return payload.decode(encoding, "replace").replace("\x00", "")
 
 
+def _gunzip_bounded(payload: bytes, limit: int) -> bytes:
+    """Inflate ``payload``, raising ``ValueError`` rather than exceeding ``limit`` bytes."""
+    import zlib
+
+    inflater = zlib.decompressobj(31)
+    out = inflater.decompress(payload, limit + 1)
+    if len(out) > limit:
+        raise ValueError("inflates past the limit")
+    return out
+
+
+def markup_start(head: bytes) -> bytes:
+    """The lower-cased first characters of the markup in ``head`` that a browser would see.
+
+    Strips a UTF-8 BOM, decodes UTF-16/32, and steps over leading whitespace, ``<?...?>``
+    declarations, comments and a non-HTML ``<!DOCTYPE>``, so none of them can hide an
+    ``<svg`` or ``<html`` opening from :func:`sniff`.
+    """
+    text = _decoded_markup(head).lstrip("\ufeff").lstrip()
+    while True:
+        low = text[:16].lower()
+        if low.startswith("<?"):
+            end = text.find("?>")
+            skip = 2
+        elif low.startswith("<!--"):
+            end = text.find("-->")
+            skip = 3
+        elif low.startswith("<!doctype") and not low.startswith("<!doctype html"):
+            end = text.find(">")
+            skip = 1
+        else:
+            break
+        if end < 0:
+            break
+        text = text[end + skip :].lstrip()
+    return text[:64].lower().encode("utf-8", "replace")
+
+
 def markup_hazard(payload: bytes) -> str | None:
     """What in this markup would run as script, or ``None``.
 
@@ -933,6 +975,15 @@ def markup_hazard(payload: bytes) -> str | None:
     """
     import html
 
+    if payload.startswith(b"\x1f\x8b"):  # .svgz: scan what a browser would inflate
+        limit = int(_setting("UPLOAD_MAX_BYTES") or 10 * 1024 * 1024)
+        try:
+            payload = _gunzip_bounded(payload, limit)
+        except ValueError:
+            return "a compressed payload larger than the upload limit"
+        except (OSError, EOFError):
+            return None  # not a valid gzip stream, so nothing renders it
+
     text = _decoded_markup(payload)
     for _round in range(3):  # &amp;#106; is two rounds of escaping; three is plenty
         unescaped = html.unescape(text)
@@ -945,7 +996,9 @@ def markup_hazard(payload: bytes) -> str | None:
     for pattern, description in SVG_HAZARDS:
         if pattern.search(readable) or pattern.search(raw):
             return description
-        if description == "a javascript: URL" and pattern.search(compact):
+        if description in ("a javascript: URL", "an embedded data: document") and pattern.search(
+            compact
+        ):
             return description
     return None
 
@@ -971,14 +1024,7 @@ def sniff(head: bytes) -> str | None:
     if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return "image/webp"
 
-    # Markup after a BOM and any leading whitespace, which is how a browser reads it and
-    # therefore the only reading that matters here.
-    text = head.lstrip(b"\xef\xbb\xbf").lstrip()
-    if text.startswith(b"<?xml"):
-        # An XML declaration says nothing by itself; look at the first element.
-        after = text.split(b">", 1)[1].lstrip() if b">" in text else b""
-        text = after
-    lowered = text[:64].lower()
+    lowered = markup_start(head)
     for prefix, content_type in _MARKUP_PREFIXES:
         if lowered.startswith(prefix):
             return content_type

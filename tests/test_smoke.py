@@ -193,6 +193,9 @@ def _iter_requests(
                 # The reveal endpoint's field name. A GET is refused (405) whatever
                 # field it names, so any name exercises the route without revealing.
                 kwargs["field"] = "password"
+            elif param == "note_id":
+                # A nonexistent note id is a supported 404/405 outcome, never a 500.
+                kwargs["note_id"] = 0
             else:
                 unresolved.append(param)
 

@@ -75,7 +75,6 @@ UNMAPPED_ATTRS: dict[str, str] = {
     "searches, so this is usually a no-op",
     "filter_horizontal": "the horizontal m2m widget",
     "filter_vertical": "the vertical m2m widget",
-    "prepopulated_fields": "JavaScript slug prepopulation",
     "radio_fields": "radio inputs in place of a select",
     "form": "a custom ModelForm — Vantage builds its own form from the panel",
     "add_form_template": "a custom add template",
@@ -511,6 +510,12 @@ def _translate_form(model, admin_obj, attrs: dict, unmapped: list) -> None:
 
     if fieldsets := _declared(admin_obj, "fieldsets"):
         attrs["layout"] = _layout_from_fieldsets(fieldsets)
+
+    if prepopulated := _declared(admin_obj, "prepopulated_fields"):
+        attrs["prepopulated_fields"] = {
+            str(target): tuple(str(src) for src in sources)
+            for target, sources in prepopulated.items()
+        }
 
     _translate_dynamic_form(model, admin_obj, attrs)
 

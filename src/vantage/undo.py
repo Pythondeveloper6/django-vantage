@@ -594,6 +594,9 @@ def _unsafe_reason(collector: _UndoCollector) -> str | None:
     for model in collector.data:
         if signals.pre_delete.has_listeners(model) or signals.post_delete.has_listeners(model):
             return f"{model._meta.label} has delete signal receivers"
+        # The collector deletes with queries, so a custom ``delete()`` would never run.
+        if model.delete is not models.Model.delete:
+            return f"{model._meta.label} overrides delete()"
         for related in get_candidate_relations_to_delete(model._meta):
             if related.field.remote_field.on_delete in db_handlers:
                 return f"{related.related_model._meta.label} is cleared by the database itself"
@@ -1005,9 +1008,23 @@ def redeem(request, site, token: str, permissions) -> Redemption:
     return _close(entry, outcome)
 
 
+#: Prefixes ``UndoEntry.result`` when the redemption failed. A control character, so no
+#: message of ours begins with it.
+_FAILED_MARK = "\x01"
+
+
 def _repeat(entry) -> Redemption:
     """The second press of a spent token: the first press's answer, unchanged."""
     message = entry.result or _("This undo has already been used.")
+    if message.startswith(_FAILED_MARK):
+        # The first press failed; saying "ok" now would claim an undo that never happened.
+        return Redemption(
+            409,
+            message.removeprefix(_FAILED_MARK),
+            "error",
+            already=True,
+            resource_key=entry.resource_key,
+        )
     return Redemption(200, message, "info", ok=True, already=True, resource_key=entry.resource_key)
 
 
@@ -1015,8 +1032,12 @@ def _close(entry, outcome: Redemption) -> Redemption:
     """Record the outcome and drop the payload: it is a copy of data nobody needs now."""
     from vantage.models import UndoEntry
 
+    # No column says whether it worked, so a failure is marked in the text it keeps.
+    mark = "" if outcome.ok else _FAILED_MARK
     try:
-        UndoEntry.objects.filter(pk=entry.pk).update(result=str(outcome.message)[:300], payload="")
+        UndoEntry.objects.filter(pk=entry.pk).update(
+            result=(mark + str(outcome.message))[:300], payload=""
+        )
     except DatabaseError:  # pragma: no cover - the undo itself already succeeded or not
         logger.exception("Could not record the outcome of an undo.")
     return outcome

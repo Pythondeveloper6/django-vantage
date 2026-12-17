@@ -46,7 +46,9 @@ class RunUndoView(ApiView):
             )
         run = found[0]
         try:
-            report = agents.undo_run(run, request.user, dry_run=agents.is_dry_run(request))
+            report = agents.undo_run(
+                run, request.user, dry_run=agents.is_dry_run(request), request=request
+            )
         except agents.UndoNotAllowed as exc:
             raise ApiError(403, str(exc)) from exc
         return json_response(report)

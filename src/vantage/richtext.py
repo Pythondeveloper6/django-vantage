@@ -252,8 +252,10 @@ def _cleaner(
 ) -> nh3.Cleaner:
     attribute_map = {tag: set(names) for tag, names in attributes}
     # nh3 manages ``rel`` itself when ``link_rel`` is given, and refuses it in the map.
-    if "a" in attribute_map:
-        attribute_map["a"].discard("rel")
+    # nh3 sets rel itself (link_rel); a user-supplied one must not survive.
+    for tag in ("a", "*"):
+        if tag in attribute_map:
+            attribute_map[tag].discard("rel")
     return nh3.Cleaner(
         tags=set(tags),
         attributes=attribute_map,

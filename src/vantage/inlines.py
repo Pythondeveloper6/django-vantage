@@ -398,6 +398,9 @@ class BoundInline:
     #: ``(child, panel, change_request)`` for every guarded child field :func:`save` held
     #: back, announced by :func:`log` once the transaction has committed.
     held: list[tuple[Any, Any, Any]] = dataclass_field(default_factory=list)
+    #: The site of the view that bound this inline, so its child panel is looked up there
+    #: and not on the global default site. ``None`` falls back to the default.
+    site: Any = None
 
     @property
     def prefix(self) -> str:
@@ -460,6 +463,7 @@ def bind(view, form: forms.ModelForm | None = None) -> list[BoundInline]:
         inline = entry() if isinstance(entry, type) else entry
         resolved = _bind_one(inline, panel.model, request, instance, data, files)
         if resolved is not None:
+            resolved.site = getattr(view, "site", None)
             bound.append(resolved)
     return bound
 
@@ -713,7 +717,7 @@ def save(request, parent, groups: list[BoundInline]) -> None:
         # refuses aborts before anything has been destroyed.
         instances = formset.save(commit=False)
         forms_by_instance = {id(form.instance): form for form in formset.forms}
-        child_panel = _child_panel(group.inline.model)
+        child_panel = _child_panel(group.inline.model, group.site)
 
         for obj in instances:
             action = "change" if obj.pk else "add"
@@ -749,9 +753,10 @@ def save(request, parent, groups: list[BoundInline]) -> None:
             obj.delete()
 
 
-def _child_panel(model):
+def _child_panel(model, site=None):
     """The registered panel for an inline's model, or ``None`` if it has none."""
-    from vantage.sites import site
+    if site is None:
+        from vantage.sites import site
 
     return site.get_panel(model) if site.is_registered(model) else None
 

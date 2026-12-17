@@ -9,9 +9,13 @@ rather than as a single all-or-nothing fallback.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from django.db import models
+from django.db.models import Q
+from django.utils.text import slugify
 
 from vantage import inference, listprefs
 from vantage.conf import vantage_settings
@@ -38,6 +42,15 @@ GUESSED_ICONS: dict[str, str] = {
 }
 
 
+@dataclass(frozen=True)
+class ListTab:
+    """One quick-filter pill above the list. ``predicate=None`` means "everything"."""
+
+    key: str
+    label: Any  # str or a lazy translation
+    predicate: Q | None = None
+
+
 class ModelPanel:
     """Configuration for one model's presence in the panel."""
 
@@ -54,6 +67,8 @@ class ModelPanel:
     list_link: str | None = None
     list_filter: list[str] | None = None
     list_search: list[str] | None = None
+    #: Quick-filter pills: ``(label, Q | None)``, ``(key, label, Q | None)`` or ``ListTab``.
+    list_tabs: Sequence[tuple] = ()
     list_editable: list[str] | None = None
     list_per_page: int | None = None
     list_select_related: list[str] | None = None
@@ -89,6 +104,14 @@ class ModelPanel:
     readonly_fields: list[str] | None = None
     inlines: list[Any] | None = None
     related_tabs: bool | None = None
+    #: Dependent / chained relation pickers: ``{"city": "country"}`` or
+    #: ``{"city": ("country", "country_id")}``. Maps a child form field name to
+    #: its parent form field name, or a ``(parent_form_field, target_filter_field)``
+    #: pair where the filter field defaults to the parent form field name.
+    depends_on: dict[str, str | tuple[str, str]] = {}
+    #: Fields auto-populated from other inputs on the client (e.g.
+    #: ``{"slug": ("title",)}``), matching Django's ``ModelAdmin.prepopulated_fields``.
+    prepopulated_fields: dict[str, tuple[str, ...] | list[str]] = {}
 
     # ── read-only models ────────────────────────────────────────────────────
     #
@@ -255,7 +278,7 @@ class ModelPanel:
             if pattern.manager_hides_trashed
             else self.get_queryset(request)
         )
-        return base.filter(pattern.trashed)
+        return self._apply_list_optimisations(base.filter(pattern.trashed), request)
 
     @property
     def list_url_name(self) -> str:
@@ -349,13 +372,38 @@ class ModelPanel:
             return inferred if inferred in columns else columns[0]
         return inferred
 
-    def get_list_filter(self, request=None) -> list[str]:
+    def get_list_tabs(self, request=None) -> list[ListTab]:
+        """``list_tabs`` normalised to :class:`ListTab`, with unique, stable keys."""
+        tabs: list[ListTab] = []
+        seen: set[str] = set()
+        for i, entry in enumerate(self.list_tabs or ()):
+            if isinstance(entry, ListTab):
+                key, label, predicate = entry.key, entry.label, entry.predicate
+            elif len(entry) == 3:
+                key, label, predicate = entry
+            else:
+                label, predicate = entry
+                key = slugify(str(label)) or f"tab-{i}"
+            base, n = key, 2
+            while key in seen:
+                key, n = f"{base}-{n}", n + 1
+            seen.add(key)
+            tabs.append(ListTab(key, label, predicate))
+        return tabs
+
+    def get_list_filter(self, request=None) -> list:
         # Never a sensitive path, whoever declared it: a filter is an oracle — ticking
         # "pin = 1234" and watching the row count answers the question the mask exists
         # to refuse. ``vantage.W090`` tells the author their declaration was dropped.
         # A field hidden from this person is refused for the same reason.
-        paths = self._without_sensitive(self._declared_list_filter(request))
-        return self._without_hidden(request, paths)
+        # Non-string entries (CustomFilter subclasses/instances) pass through untouched.
+        raw = self._declared_list_filter(request)
+        if all(isinstance(item, str) for item in raw):
+            paths = self._without_sensitive(raw)
+            return self._without_hidden(request, paths)
+        string_paths = [item for item in raw if isinstance(item, str)]
+        allowed = set(self._without_hidden(request, self._without_sensitive(string_paths)))
+        return [item for item in raw if not isinstance(item, str) or item in allowed]
 
     def _declared_list_filter(self, request=None) -> list[str]:
         stored = listprefs.override(self, request, "list_filter")
@@ -465,6 +513,28 @@ class ModelPanel:
             if kept or not self.ordering:
                 return kept
         return inference.infer_ordering(self.model)
+
+    def get_depends_on(self, request=None) -> dict[str, tuple[str, str]]:
+        """Normalised ``depends_on`` rules: ``{child: (parent_field, target_filter_field)}``."""
+        raw = self.depends_on or {}
+        resolved: dict[str, tuple[str, str]] = {}
+        for child, spec in raw.items():
+            if isinstance(spec, str):
+                resolved[str(child)] = (spec, spec)
+            elif isinstance(spec, tuple | list) and len(spec) == 2:
+                resolved[str(child)] = (str(spec[0]), str(spec[1]))
+        return resolved
+
+    def get_prepopulated_fields(self, request=None) -> dict[str, tuple[str, ...]]:
+        """Normalised ``prepopulated_fields`` rules: ``{target: (source, ...)}``."""
+        raw = self.prepopulated_fields or {}
+        resolved: dict[str, tuple[str, ...]] = {}
+        for target, sources in raw.items():
+            if isinstance(sources, str):
+                resolved[str(target)] = (sources,)
+            elif isinstance(sources, tuple | list):
+                resolved[str(target)] = tuple(str(source) for source in sources)
+        return resolved
 
     def get_related_tabs(self, related_count: int | None = None) -> bool:
         """Whether the detail page groups reverse relations into a tab strip.
@@ -605,8 +675,8 @@ class ModelPanel:
         return self.model._default_manager.all()
 
     def _list_paths(self, request=None) -> list[str]:
-        """Every path the list page will touch: what optimisation is derived from."""
-        return [*self.get_list_display(request), *self.get_list_search(request)]
+        """Every path the list page will render: what optimisation is derived from."""
+        return list(self.get_list_display(request))
 
     def get_list_select_related(self, request=None) -> list[str]:
         """The joins the list page makes: derived, **plus** anything declared.
@@ -621,6 +691,21 @@ class ModelPanel:
         select, _ = plan_related(self.model, self._list_paths(request))
         return sorted(select | {str(path) for path in (self.list_select_related or ())})
 
+    def _apply_list_optimisations(self, queryset, request):
+        select, prefetch = plan_related(self.model, self._list_paths(request))
+        if type(self).get_list_select_related is ModelPanel.get_list_select_related:
+            select_paths = sorted(select | {str(path) for path in (self.list_select_related or ())})
+        else:
+            select_paths = self.get_list_select_related(request)
+        if select_paths:
+            queryset = queryset.select_related(*select_paths)
+        if prefetch:
+            queryset = queryset.prefetch_related(*sorted(prefetch))
+        ordering = self.get_ordering(request)
+        if ordering:
+            queryset = queryset.order_by(*ordering)
+        return queryset
+
     def get_list_queryset(self, request):
         """The list-page queryset, with query optimisation already applied.
 
@@ -628,14 +713,4 @@ class ModelPanel:
         added to ``list_display`` cannot reintroduce an N+1 — the promise the test
         suite asserts with ``assertNumQueries``.
         """
-        queryset = self.get_queryset(request)
-        _, prefetch = plan_related(self.model, self._list_paths(request))
-        select = self.get_list_select_related(request)
-        if select:
-            queryset = queryset.select_related(*select)
-        if prefetch:
-            queryset = queryset.prefetch_related(*sorted(prefetch))
-        ordering = self.get_ordering(request)
-        if ordering:
-            queryset = queryset.order_by(*ordering)
-        return queryset
+        return self._apply_list_optimisations(self.get_queryset(request), request)

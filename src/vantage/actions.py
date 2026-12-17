@@ -31,6 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from django.core.exceptions import ValidationError
 from django.db import router, transaction
 from django.db.models import QuerySet
 from django.utils.translation import gettext_lazy as _
@@ -512,9 +513,24 @@ class Selection:
 
     def apply(self, queryset: QuerySet) -> QuerySet:
         """Narrow ``queryset`` — which must already have the page's filters applied."""
+        pk_field = queryset.model._meta.pk
+
+        def coerce(raw_values: list[str]) -> list[Any]:
+            valid: list[Any] = []
+            for raw in raw_values:
+                try:
+                    value = pk_field.to_python(raw)
+                except (ValueError, TypeError, ValidationError):
+                    continue
+                if value is not None:
+                    valid.append(value)
+            return valid
+
         if self.select_all:
-            return queryset.exclude(pk__in=self.excluded) if self.excluded else queryset
-        return queryset.filter(pk__in=self.ids)
+            excluded = coerce(self.excluded)
+            return queryset.exclude(pk__in=excluded) if excluded else queryset
+        ids = coerce(self.ids)
+        return queryset.filter(pk__in=ids) if ids else queryset.none()
 
     def describe(self, count: int) -> str:
         """Say plainly what scope was resolved, so it can never shrink silently.

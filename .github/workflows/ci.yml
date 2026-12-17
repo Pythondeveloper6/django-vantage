@@ -62,6 +62,9 @@ jobs:
       - name: ruff format
         run: uv run --no-sync ruff format --check --diff src tests
 
+      - name: verify static bundles
+        run: uv run --no-sync python scripts/build_bundles.py --check
+
   test:
     name: py${{ matrix.python-version }} · Django ${{ matrix.django }}
     runs-on: ubuntu-latest

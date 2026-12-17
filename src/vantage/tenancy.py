@@ -63,6 +63,7 @@ those paths would resolve no tenant and, being fail-closed, render empty control
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -193,7 +194,7 @@ def enabled() -> bool:
     input unchanged when it is off. That is what keeps tenancy free — in behaviour and
     in queries — for the projects that do not need it.
     """
-    return tenant_model() is not None
+    return bool(_setting("TENANT_MODEL"))
 
 
 def tenant_model() -> type[Model] | None:
@@ -311,7 +312,19 @@ class SubdomainResolver(TenantResolver):
             host = request.get_host()
         except Exception:  # a disallowed host is not a tenant
             return None
-        label = host.split(":")[0].split(".")[0].lower()
+        if host.startswith("["):  # bracketed IPv6 literal
+            return None
+        name = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+        try:
+            ipaddress.ip_address(name)
+            return None
+        except ValueError:
+            pass
+        parts = name.lower().rstrip(".").split(".")
+        # example.com and localhost have no subdomain label to read.
+        if len(parts) < 3:
+            return None
+        label = parts[0]
         if not label or label in self.ignore:
             return None
         return model._default_manager.filter(**{self.lookup: label}).first()
@@ -527,6 +540,10 @@ def scope_for(model: type[Model]) -> Scope:
 def _compute_scope(model: type[Model]) -> Scope:
     tenant = tenant_model()
     if tenant is None:
+        if enabled():  # a TENANT_MODEL that names nothing installed: fail closed
+            return Scope(
+                ScopeKind.UNRESOLVED, reason="VANTAGE['TENANT_MODEL'] is not an installed model"
+            )
         return Scope(ScopeKind.GLOBAL, reason="tenancy is off")
 
     label = model._meta.label_lower
@@ -679,7 +696,7 @@ def scope_queryset(queryset: QuerySet, request=None, action: str = "view") -> Qu
         return queryset
 
     if scope.kind is ScopeKind.UNRESOLVED:
-        if _unscoped_mode() == "allow":
+        if _unscoped_mode() == "allow" and tenant_model() is not None:
             return queryset
         _refuse(
             request,
@@ -783,7 +800,7 @@ def enforce(request, obj):
     if scope.kind is ScopeKind.GLOBAL:
         return obj
     if scope.kind is ScopeKind.UNRESOLVED:
-        if _unscoped_mode() == "allow":
+        if _unscoped_mode() == "allow" and tenant_model() is not None:
             return obj
         raise TenantRequired(
             f"{model._meta.label} cannot be written: it is not tenant-scoped ({scope.reason})."

@@ -289,10 +289,12 @@ def sniff(head: bytes) -> str | None:
     if head[4:8] == b"ftyp" and head[8:12].lower() in _ISO_IMAGE_BRANDS:
         return "image/heic" if head[8:12].lower().startswith(b"he") else "image/avif"
 
-    stripped = head.lstrip()[:512].lower()
-    if stripped.startswith(b"<?xml") and b"<svg" in head[:HEAD_BYTES].lower():
-        return "image/svg+xml"
-    if stripped.startswith(b"<svg"):
+    from vantage.security import markup_start
+
+    stripped = markup_start(head)
+    if stripped.startswith(b"<svg") or (
+        head.lstrip().lower().startswith(b"<?xml") and b"<svg" in head[:HEAD_BYTES].lower()
+    ):
         return "image/svg+xml"
     for opening in _HTML_OPENINGS:
         if stripped.startswith(opening):
@@ -442,7 +444,9 @@ ACTIVE_SUFFIXES = frozenset(
 ACTIVE_TYPES = frozenset({"text/html", "image/svg+xml"})
 
 #: The markup suffixes a project may opt into; they are still scanned when it does.
-_MARKUP_SUFFIXES = frozenset({".html", ".htm", ".xhtml", ".xht", ".shtml", ".xml", ".xsl", ".xslt"})
+_MARKUP_SUFFIXES = frozenset(
+    {".html", ".htm", ".xhtml", ".xht", ".shtml", ".xml", ".xsl", ".xslt", ".svgz"}
+)
 
 
 def allowed_active_suffixes() -> frozenset[str]:
@@ -641,11 +645,9 @@ def _encode(payload: bytes, box: int) -> bytes | None:
     buffer = BytesIO()
     if _webp_supported():
         image.save(buffer, format="WEBP", quality=82, method=4)
-    elif transparent:
-        image.save(buffer, format="PNG", optimize=True)
     else:
-        # No alpha to lose, so JPEG rather than a PNG four times the size.
-        image.save(buffer, format="JPEG", quality=82, optimize=True, progressive=True)
+        # _derived_name() names this file .png, so the bytes must be a PNG.
+        image.save(buffer, format="PNG", optimize=True)
     return buffer.getvalue()
 
 

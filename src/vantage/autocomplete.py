@@ -15,7 +15,7 @@ open.
 from __future__ import annotations
 
 from django.apps import apps as django_apps
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q
 from django.http import JsonResponse
 from django.utils.translation import gettext_lazy as _
@@ -63,6 +63,13 @@ class AutocompleteView:
 
         queryset = permissions.filter_queryset(request, panel.get_queryset(request), "view")
 
+        depends_field = request.GET.get("depends_field", "").strip()
+        if depends_field:
+            depends_value = request.GET.get("depends_value", "")
+            queryset = self._apply_depends_filter(
+                queryset, model, panel, request, depends_field, depends_value
+            )
+
         term = request.GET.get("q", "").strip()
         if term:
             queryset = queryset.filter(self._search_q(panel, term, request))
@@ -94,6 +101,53 @@ class AutocompleteView:
 
     def _resolve_panel(self, model):
         return self.site.get_panel(model)
+
+    @staticmethod
+    def _apply_depends_filter(
+        queryset, model, panel, request, depends_field: str, depends_value: str
+    ):
+        """Filter ``queryset`` by a parent picker's value, refusing untrusted lookups.
+
+        Only concrete fields on ``model._meta`` (by ``name`` or ``attname`` such as
+        ``country_id``) are accepted; relation traversals (``__``), sensitive fields
+        and fields hidden from this caller are rejected with an empty queryset.
+        """
+        if "__" in depends_field:
+            return queryset.none()
+
+        target_field = None
+        for field in model._meta.concrete_fields:
+            if depends_field == field.name or depends_field == field.attname:
+                target_field = field
+                break
+        if target_field is None:
+            return queryset.none()
+
+        from vantage.fieldperms import is_hidden_path
+        from vantage.sensitive import is_sensitive_path
+
+        if is_sensitive_path(panel, target_field.name) or is_hidden_path(
+            request, panel, target_field.name
+        ):
+            return queryset.none()
+
+        coercer = (
+            target_field.target_field
+            if getattr(target_field, "is_relation", False) and hasattr(target_field, "target_field")
+            else target_field
+        )
+        try:
+            coerced = coercer.to_python(depends_value)
+        except (ValidationError, ValueError, TypeError):
+            return queryset.none()
+
+        if coerced is None or coerced == "":
+            return queryset.none()
+
+        try:
+            return queryset.filter(**{target_field.attname: coerced})
+        except (ValidationError, ValueError, TypeError):
+            return queryset.none()
 
     @staticmethod
     def _search_q(panel, term: str, request=None) -> Q:

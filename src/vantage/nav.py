@@ -1236,6 +1236,11 @@ def _added_item(data) -> tuple[dict | None, Any]:
 
 def build_nav(site, request=None) -> list[NavGroup]:
     """The sidebar for this request, resolved through all three layers."""
+    site_settings = getattr(site, "_settings", None)
+    if isinstance(site_settings, dict) and "NAV" in site_settings:
+        declared = site_settings["NAV"]
+        groups = _declared_nav(site, request, declared) if declared else _derived_nav(site, request)
+        return _page_badges(site, request, groups)
     stored = stored_declaration()
     if stored is not None:
         groups = _stored_nav(site, request, stored, stored_known_keys())

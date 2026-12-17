@@ -26,6 +26,15 @@ def _c(value: str) -> OKLCH:
     return OKLCH(*(float(g) for g in match.groups()))
 
 
+@pytest.fixture(autouse=True)
+def _clean_siteconfig_cache():
+    from vantage.siteconfig import invalidate
+
+    invalidate()
+    yield
+    invalidate()
+
+
 @pytest.fixture
 def staff(db):
     return User.objects.create_superuser("staffer", "staff@example.com", "x")

@@ -6,10 +6,12 @@ Every view is bound to a :class:`~vantage.sites.VantageSite` at URL-build time v
 
 from __future__ import annotations
 
+import logging
 from functools import cached_property
 
 from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import PermissionDenied
+from django.db.models import Count
 from django.http import Http404, HttpResponse, HttpResponseNotAllowed, HttpResponseRedirect
 from django.utils.decorators import method_decorator
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -44,6 +46,18 @@ from vantage.sensitive import REVEAL_SECONDS, may_reveal_anything
 from vantage.theme import no_flash_script, render_theme_css, resolve_preset
 from vantage.topbar import topbar_context
 
+logger = logging.getLogger(__name__)
+
+
+class _SiteSettings:
+    """``vantage_settings`` as seen from one site: its overrides, else the global value."""
+
+    def __init__(self, site):
+        self._site = site
+
+    def __getattr__(self, name):
+        return self._site.setting(name)
+
 
 class SiteView(TemplateView):
     """Base for every view belonging to a panel."""
@@ -55,7 +69,8 @@ class SiteView(TemplateView):
     @cached_property
     def permissions(self):
         """Resolved lazily so a directly-constructed view still works in tests."""
-        return get_permissions()
+        site = self.site
+        return site.get_permissions() if site is not None else get_permissions()
 
     def dispatch(self, request, *args, **kwargs):
         user = getattr(request, "user", None)
@@ -70,16 +85,24 @@ class SiteView(TemplateView):
         """Return a response to short-circuit with, or None to allow."""
         return None
 
+    def _site_theme(self, key, resolved):
+        """A site's own THEME/UI_THEME replaces the global default, not the visitor's cookie."""
+        overrides = getattr(self.site, "_settings", {})
+        if key not in overrides:
+            return resolved
+        cookie = self.request.COOKIES.get("vantage-theme" if key == "THEME" else UI_THEME_COOKIE)
+        return cookie if cookie and cookie == resolved else overrides[key]
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        ui_theme = resolve_ui_theme(self.request)
+        ui_theme = self._site_theme("UI_THEME", resolve_ui_theme(self.request))
         context.update(
             site=self.site,
-            settings=vantage_settings,
+            settings=_SiteSettings(self.site) if self.site is not None else vantage_settings,
             nav=build_nav(self.site, self.request),
             permissions=self.permissions,
             path=self.request.path,
-            theme=resolve_theme(self.request),
+            theme=self._site_theme("THEME", resolve_theme(self.request)),
             read_only=read_only_reason(),
             impersonating=impersonating(self.request),
             real_user=real_user(self.request),
@@ -206,6 +229,8 @@ class ListView(PanelView):
 
         queryset = self.build_queryset(request)[0]
         queryset = selection.apply(queryset)
+        if chosen.permission is not None:
+            queryset = self.permissions.filter_queryset(request, queryset, chosen.permission)
         count = queryset.count()
 
         if count == 0:
@@ -308,6 +333,7 @@ class ListView(PanelView):
             headers,
             self.panel.get_label_plural(),
             masked=masked,
+            panel=self.panel,
         )
 
     def export_parts(self, request):
@@ -335,7 +361,8 @@ class ListView(PanelView):
         panel = self.panel
         request = self.request
 
-        queryset, base, filters, query, sort = self.build_queryset(request)
+        resolved = self.build_queryset(request)
+        queryset, base, filters, query, sort = resolved
         spec = listprefs.resolve(panel, request)
 
         if filters and spec.facets_on(request):
@@ -365,6 +392,7 @@ class ListView(PanelView):
             page_title=panel.get_label_plural(),
             list_mode=mode,
             list_modes=listviews.switcher(panel, request, mode),
+            list_tabs=self.get_list_tabs_context(request, resolved),
         )
         if mode.is_table:
             context.update(self.table_context(panel, request, queryset, sort, spec))
@@ -374,6 +402,45 @@ class ListView(PanelView):
 
         context.update(savedviews.list_context(request, panel))
         return context
+
+    def get_list_tabs_context(self, request, resolved) -> list[dict]:
+        """The pill bar: label, count, active flag and a URL that keeps the other params.
+
+        Counts come from one ``aggregate()`` over the rows *before* the tab predicate,
+        so they follow search and filters but a sibling tab never reads zero because
+        another is selected.
+        """
+        tabs = self.panel.get_list_tabs(request)
+        if not tabs:
+            return []
+        counts: dict[str, int] = {}
+        try:
+            counts = resolved.tab_base_queryset.aggregate(
+                **{f"t{i}": Count("pk", filter=tab.predicate) for i, tab in enumerate(tabs)}
+            )
+            counts = {tab.key: counts[f"t{i}"] for i, tab in enumerate(tabs)}
+        except Exception:
+            logger.warning("list_tabs counts failed for %s", self.panel, exc_info=True)
+        items = []
+        for tab in tabs:
+            params = request.GET.copy()
+            params.pop("page", None)
+            params.pop("cursor", None)
+            if tab.predicate is None:
+                params.pop(listquery.TAB_PARAM, None)
+            else:
+                params[listquery.TAB_PARAM] = tab.key
+            query = params.urlencode()
+            items.append(
+                {
+                    "key": tab.key,
+                    "label": tab.label,
+                    "count": counts.get(tab.key),
+                    "active": tab.key == resolved.tab,
+                    "url": f"?{query}" if query else "?",
+                }
+            )
+        return items
 
     def table_context(self, panel, request, queryset, sort, spec) -> dict:
         """The grid's own context: columns, the page of rows, grouping, the footer."""
@@ -438,13 +505,22 @@ class ListView(PanelView):
         """Whether this request is asking for the trash rather than the live list."""
         return listquery.showing_trash(self.panel, request)
 
-    def get_trash_count(self, panel, request) -> int | None:
+    def get_trash_count(self, panel, request) -> int | str | None:
         """How many soft-deleted rows there are, or None when the model has no trash."""
         if panel.get_patterns().soft_delete is None:
             return None
-        return self.permissions.filter_queryset(
+        from vantage.scale import count_rows, setting
+
+        queryset = self.permissions.filter_queryset(
             request, panel.get_trash_queryset(request), "view"
-        ).count()
+        )
+        counted = count_rows(
+            queryset,
+            cap=int(setting("LIST_COUNT_CAP")),
+            request=request,
+            permissions=self.permissions,
+        )
+        return counted.value if counted.exact else counted.display
 
     @staticmethod
     def get_summary(spec, queryset):
@@ -479,10 +555,8 @@ class ListView(PanelView):
 
         from vantage.sensitive import is_sensitive_path
 
-        sortable = (
-            bool(hops)
-            and not any(hop.is_multivalued for hop in hops)
-            and not is_sensitive_path(panel, name)
+        sortable = listquery.is_sortable_path(panel.model, name) and not is_sensitive_path(
+            panel, name
         )
         active = bool(sort and sort["path"] == name)
         return {
@@ -767,42 +841,43 @@ class DetailView(PanelView):
                 continue
 
             child = rel.related_model
-            registered = self.site.is_registered(child)
-            child_panel = self.site.get_panel(child) if registered else None
-
-            if child_panel is not None and not self.permissions.has_model_perm(
-                self.request, child, "view"
-            ):
+            if not self.permissions.has_model_perm(self.request, child, "view"):
                 # Not merely hidden from view: a count is itself information, and
                 # leaking "this customer has 47 orders" to someone who cannot see
                 # orders is still a leak.
                 continue
 
+            registered = self.site.is_registered(child)
+            child_panel = self.site.get_panel(child) if registered else None
+
+            queryset = self.permissions.filter_queryset(self.request, manager.all(), "view")
+            total = queryset.count()
+
             rows, columns = [], []
             if child_panel is not None:
                 columns = child_panel.get_list_display(self.request)[:4]
-                queryset = self.permissions.filter_queryset(self.request, manager.all(), "view")
+                preview_qs = queryset
                 from vantage.optimizer import plan_related
 
                 # Only joins matter here: the preview is five rows, so a prefetch
                 # would cost a query to save nothing.
                 select, _prefetch = plan_related(child, columns)
                 if select:
-                    queryset = queryset.select_related(*sorted(select))
+                    preview_qs = preview_qs.select_related(*sorted(select))
                 rows = [
                     self._related_row(child_panel, item, columns)
-                    for item in queryset[: self.related_preview]
+                    for item in preview_qs[: self.related_preview]
                 ]
 
             blocks.append(
                 {
                     "label": str(child._meta.verbose_name_plural).capitalize(),
-                    "count": manager.count(),
+                    "count": total,
                     "columns": [
                         ListView._column_header(child_panel, name, None) for name in columns
                     ],
                     "rows": rows,
-                    "more": max(0, manager.count() - self.related_preview),
+                    "more": max(0, total - self.related_preview),
                     "url": _related_url(self.site, rel, obj),
                 }
             )
@@ -1019,6 +1094,7 @@ class UndoView(SiteView):
         return reverse("vantage:dashboard")
 
 
+@method_decorator(csrf_protect, name="dispatch")
 class ThemeView(SiteView):
     """Persist a theme choice. Posted to by the toggle, and by the account menu.
 
@@ -1028,9 +1104,9 @@ class ThemeView(SiteView):
     lands on a 204 leaves the user staring at a blank page.
     """
 
-    def dispatch(self, request, *args, **kwargs):
-        if request.method != "POST":
-            return HttpResponse(status=405)
+    http_method_names = ["post"]
+
+    def post(self, request, *args, **kwargs):
         response = self._done(request)
         if "ui_theme" in request.POST:
             # The look and light/dark are independent choices on one endpoint; a post

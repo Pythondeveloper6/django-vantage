@@ -403,6 +403,7 @@
 
     initUiThemePicker();
     initSubmitOnChange();
+    initPrepopulate(document);
     initSidebar();
     initPhoneFilters();
     initUserMenu();
@@ -792,9 +793,106 @@
     paint();
   }
 
+  /* ── auto-slug / prepopulated fields ───────────────────────────────────────
+   *
+   * Mirrors Django's ModelAdmin.prepopulated_fields without a dependency: fills an
+   * empty target input from one or more source inputs in the same form (or inline
+   * formset row), never overwrites an existing value on edit, and backs off as soon
+   * as the user edits the target directly. */
+
+  function slugify(value, maxLength) {
+    var text = String(value || "");
+    if (text.normalize) {
+      text = text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+    }
+    text = text
+      .toLowerCase()
+      .replace(/[^\w\s-]/g, "")
+      .replace(/[-\s]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    if (maxLength > 0 && text.length > maxLength) {
+      text = text.slice(0, maxLength).replace(/-+$/g, "");
+    }
+    return text;
+  }
+
+  function findSiblingField(target, sourceName) {
+    var scope = target.form || document;
+    var name = target.name || "";
+    var dash = name.lastIndexOf("-");
+    var prefix = dash !== -1 ? name.slice(0, dash + 1) : "";
+    var candidates = prefix ? [prefix + sourceName, sourceName] : [sourceName];
+    for (var i = 0; i < candidates.length; i++) {
+      if (scope.elements && scope.elements.namedItem) {
+        var named = scope.elements.namedItem(candidates[i]);
+        if (named) return named.length && !named.tagName ? named[0] : named;
+      }
+      var selector = '[name="' + candidates[i].replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"]';
+      var el = scope.querySelector(selector);
+      if (el) return el;
+    }
+    return null;
+  }
+
+  function initPrepopulate(root) {
+    var container = root && root.querySelectorAll ? root : document;
+    container.querySelectorAll("[data-vantage-prepopulate-from]").forEach(function (target) {
+      if (target.getAttribute("data-prepopulate-ready")) return;
+      target.setAttribute("data-prepopulate-ready", "1");
+
+      // Never overwrite an existing value on edit.
+      if (String(target.value || "").trim() !== "") return;
+
+      var rawSources = target.getAttribute("data-vantage-prepopulate-from") || "";
+      var sourceNames = rawSources
+        .split(",")
+        .map(function (item) {
+          return item.trim();
+        })
+        .filter(Boolean);
+      if (!sourceNames.length) return;
+
+      var sources = [];
+      for (var i = 0; i < sourceNames.length; i++) {
+        var found = findSiblingField(target, sourceNames[i]);
+        if (found) sources.push(found);
+      }
+      if (!sources.length) return;
+
+      var maxAttr =
+        target.getAttribute("data-vantage-prepopulate-max") || target.getAttribute("maxlength");
+      var maxLength = maxAttr ? parseInt(maxAttr, 10) : 0;
+      if (!(maxLength > 0)) maxLength = 0;
+
+      var edited = false;
+      target.addEventListener("input", function () {
+        edited = true;
+      });
+
+      function sync() {
+        if (edited) return;
+        var parts = [];
+        for (var j = 0; j < sources.length; j++) {
+          var val = String(sources[j].value || "").trim();
+          if (val) parts.push(val);
+        }
+        target.value = slugify(parts.join(" "), maxLength);
+      }
+
+      sources.forEach(function (source) {
+        source.addEventListener("input", sync);
+        source.addEventListener("change", sync);
+      });
+    });
+  }
+
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);
   } else {
     init();
   }
+
+  document.addEventListener("vantage:content", function (event) {
+    initPrepopulate((event && event.target) || document);
+  });
 })();

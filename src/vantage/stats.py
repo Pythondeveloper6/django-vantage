@@ -33,7 +33,7 @@ from decimal import Decimal
 from typing import Any
 
 from django.core.exceptions import FieldError
-from django.db.models import Count, F, Max, Min, Q, QuerySet
+from django.db.models import Aggregate, Count, F, Max, Min, Q, QuerySet
 from django.db.models.constants import LOOKUP_SEP
 from django.db.models.functions import TruncDay, TruncMonth, TruncWeek
 from django.utils.translation import gettext_lazy as _
@@ -532,13 +532,27 @@ def _with_window(expression: Any, window: Q) -> Any:
     Folding the period into each aggregate's ``FILTER (WHERE ...)`` clause is what lets
     every trending stat share one query for the previous period, instead of one query
     per stat — and it composes with a ``filter=`` the author already wrote instead of
-    replacing it.
+    replacing it. Walks composite/wrapped expressions (e.g. ``Coalesce(Sum(...), 0)``
+    or ``Sum("a") - Sum("b")``) so every inner aggregate receives the window.
     """
-    clone = expression.copy()
-    existing = _filter_condition(expression)
-    condition = (existing & window) if existing is not None else window
-    clone.filter = _as_aggregate_filter(condition)
-    return clone
+    if expression is None:
+        return None
+    if isinstance(expression, Aggregate):
+        clone = expression.copy()
+        existing = _filter_condition(expression)
+        condition = (existing & window) if existing is not None else window
+        clone.filter = _as_aggregate_filter(condition)
+        return clone
+    if hasattr(expression, "get_source_expressions") and hasattr(
+        expression, "set_source_expressions"
+    ):
+        sources = expression.get_source_expressions()
+        if not sources:
+            return expression
+        clone = expression.copy()
+        clone.set_source_expressions([_with_window(src, window) for src in sources])
+        return clone
+    return expression
 
 
 def _previous_window(low: Any, high: Any) -> tuple[Any, Any] | None:
@@ -722,7 +736,12 @@ def _compute_callable(queryset: QuerySet, baseline: QuerySet | None, stat: Stat)
         if window:
             start, end = window
             scoped = source.filter(**{f"{stat.trend}__gte": start, f"{stat.trend}__lt": end})
-            trend = _trend(stat, value, _number(stat.value(scoped)))
+            try:
+                previous = _number(stat.value(scoped))
+            except Exception:
+                trend = None
+            else:
+                trend = _trend(stat, value, previous)
 
     return StatResult(
         key=stat.key,
@@ -779,7 +798,7 @@ def _group_labels(model: type, path: str) -> tuple[Any, dict[Any, str]]:
     if not hops:
         return None, {}
     terminal = hops[-1].field
-    choices = getattr(terminal, "choices", None) or []
+    choices = getattr(terminal, "flatchoices", None) or ()
     return terminal, {value: str(label) for value, label in choices}
 
 
@@ -876,6 +895,7 @@ def _compute_timeseries(
         labels.append(cursor.isoformat())
         data.append(points.get(cursor, 0))
         cursor = _next_bucket(cursor, bucket)
+    truncated = truncated or (cursor <= last)
 
     return ChartResult(
         key=chart.key,

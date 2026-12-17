@@ -317,6 +317,8 @@ def surface_for(request) -> str | None:
 
     if name == "autocomplete":
         return "autocomplete"
+    if name == "api-export":
+        return "export"
     if name.endswith("-import") or "-import-" in name:
         return "import"
     if request.method in ("GET", "HEAD") and (request.GET.get("export") or ""):
@@ -404,8 +406,9 @@ class PanelSecurityMiddleware:
             return None
 
         problems: list[str] = []
-        for upload in files.values():
-            problems.extend(inspect_upload(upload))
+        for key in files:
+            for upload in files.getlist(key):
+                problems.extend(inspect_upload(upload))
         if not problems:
             return None
 

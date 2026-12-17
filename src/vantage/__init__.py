@@ -14,11 +14,12 @@ One line to override anything::
 
 from __future__ import annotations
 
-__version__ = "0.3.0b1"
+__version__ = "0.3.0b2"
 
 __all__ = [
     "Chart",
     "ChartCard",
+    "CustomFilter",
     "Dashboard",
     "Inline",
     "ListCard",
@@ -28,9 +29,12 @@ __all__ = [
     "Section",
     "StackedInline",
     "Stat",
+    "StatCard",
     "Tab",
+    "TableCard",
     "Tabs",
     "TabularInline",
+    "TemplateCard",
     "VantageSite",
     "__version__",
     "action",
@@ -86,6 +90,10 @@ def __getattr__(name: str):
         from vantage import layout
 
         return getattr(layout, name)
+    if name == "CustomFilter":
+        from vantage.filters import CustomFilter
+
+        return CustomFilter
     if name == "action":
         from vantage.actions import action
 

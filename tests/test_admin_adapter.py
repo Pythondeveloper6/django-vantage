@@ -404,11 +404,11 @@ class TestUnmappedReport:
         for expected in (
             "inlines",
             "raw_id_fields",
-            "prepopulated_fields",
             "get_urls()",
             "Media",
         ):
             assert expected in reported
+        assert adoption.panel_class.prepopulated_fields == {"slug": ("title",)}
 
     def test_the_check_lists_them_per_model(self):
         panel_from_admin(Post, PostAdmin)

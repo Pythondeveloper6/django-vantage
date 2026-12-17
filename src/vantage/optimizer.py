@@ -34,29 +34,38 @@ def plan_related(model: type[Model], paths: list[str] | set[str]) -> tuple[set[s
     for path in paths:
         hops = resolve_path(model, path)
         prefix: list[str] = []
+        in_prefetch = False
 
         for hop in hops:
             if not hop.is_relation:
                 break
 
-            if hop.is_multivalued:
-                # Everything from here on has to be prefetched, as one lookup.
-                prefetch.add(LOOKUP_SEP.join([*prefix, hop.name]))
-                break
-
-            if hop.is_joinable:
+            if in_prefetch:
                 prefix.append(hop.name)
-                select.add(LOOKUP_SEP.join(prefix))
                 continue
 
-            # A GenericForeignKey: no single related model, so it can never be joined.
-            prefetch.add(LOOKUP_SEP.join([*prefix, hop.name]))
-            break
+            if hop.is_multivalued or not hop.is_joinable:
+                # Everything from here on has to be prefetched, as one lookup.
+                prefix.append(hop.name)
+                in_prefetch = True
+                continue
 
-    # A shorter select_related path is implied by any longer one that extends it.
+            prefix.append(hop.name)
+            select.add(LOOKUP_SEP.join(prefix))
+
+        if in_prefetch:
+            prefetch.add(LOOKUP_SEP.join(prefix))
+
+    # A shorter select_related or prefetch_related path is implied by any longer one
+    # that extends it.
     select = {
         s
         for s in select
         if not any(other != s and other.startswith(s + LOOKUP_SEP) for other in select)
+    }
+    prefetch = {
+        p
+        for p in prefetch
+        if not any(other != p and other.startswith(p + LOOKUP_SEP) for other in prefetch)
     }
     return select, prefetch

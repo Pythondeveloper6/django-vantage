@@ -49,6 +49,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from django.contrib.auth import get_permission_codename
 from django.db import models
 
 __all__ = [
@@ -218,8 +219,7 @@ class _UserRules:
             )
             grants: dict[int, dict[int, set[str]]] = {}
             for gid, ct_id, codename in rows:
-                action = codename.partition("_")[0]
-                grants.setdefault(ct_id, {}).setdefault(gid, set()).add(action)
+                grants.setdefault(ct_id, {}).setdefault(gid, set()).add(codename)
             self._grants = grants
         return self._grants
 
@@ -324,7 +324,16 @@ def resolve(user, model: type[models.Model], *, panel=None, rules: _UserRules | 
     per_role = {gid: fields for gid, fields in per_role.items() if fields}
     if not per_role:
         return UNRESTRICTED
-    return _combine(per_role, rules.grants().get(ct_id, {}))
+    # Exact CRUD codenames only: delete_x, export_x or change_status say nothing about
+    # who may see or edit a field, so they must not lift a restriction.
+    codenames = {
+        get_permission_codename(verb, model._meta): verb for verb in ("view", "add", "change")
+    }
+    grants = {
+        gid: {codenames[c] for c in held if c in codenames}
+        for gid, held in rules.grants().get(ct_id, {}).items()
+    }
+    return _combine(per_role, grants)
 
 
 # ── the one question ────────────────────────────────────────────────────────
@@ -349,7 +358,12 @@ def access(request, target, site=None) -> FieldAccess:
             setattr(request, _ACCESS_ATTR, cache)
         except AttributeError:  # pragma: no cover - an exotic request-like object
             pass
-    key = model._meta.label_lower
+    key = (
+        model._meta.label_lower,
+        getattr(getattr(request, "user", None), "pk", None),
+        getattr(getattr(request, "vantage_agent", None), "pk", None),
+        id(site),
+    )
     if key in cache:
         return cache[key]
     from vantage.permissions import PanelPermissions, get_permissions

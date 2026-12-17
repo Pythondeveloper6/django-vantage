@@ -633,7 +633,7 @@ class TestSignIn:
     def test_the_password_step_expires(self, client, boss, monkeypatch):
         device, _ = enrol(boss)
         sign_in(client, boss)
-        monkeypatch.setattr(twofactor, "PENDING_SECONDS", 0)
+        monkeypatch.setattr(twofactor, "LOGIN_PENDING_SECONDS", 0)
         client.post(reverse("login_two_factor"), {"code": code_for(device)})
         assert signed_in_user_id(client) is None
 

@@ -1,0 +1,61 @@
+{% load i18n vantage %}{% comment %}
+  Record-level internal staff notes. Rendered on the detail page whenever
+  VANTAGE["RECORD_NOTES"] is enabled (default True).
+{% endcomment %}
+{% record_notes_enabled as notes_enabled %}
+{% if notes_enabled and object and panel %}
+  {% record_notes_for object as record_notes %}
+  <section class="v-card v-notes" id="record-notes">
+    <div class="v-card-head">
+      <h2 class="v-card-title">{% translate "Internal notes" %}</h2>
+      {% if record_notes %}<span class="v-badge">{{ record_notes|length }}</span>{% endif %}
+    </div>
+
+    <form method="post"
+          action="{% url "vantage:"|add:panel.slug|add:"-note-create" object.pk %}"
+          class="v-card-body v-note-form">
+      {% csrf_token %}
+      <label class="v-sr-only" for="v-note-body">{% translate "Add an internal note" %}</label>
+      <textarea id="v-note-body"
+                name="body"
+                rows="3"
+                maxlength="4000"
+                required
+                class="v-textarea"
+                placeholder="{% translate 'Add an internal note…' %}"></textarea>
+      <div class="v-note-form-actions">
+        <button type="submit" class="v-btn v-btn-primary v-btn-sm">{% translate "Add note" %}</button>
+      </div>
+    </form>
+
+    {% if record_notes %}
+      <ol class="v-history-list v-notes-list">
+        {% for note in record_notes %}
+          <li class="v-history-item v-note-item" data-note-id="{{ note.pk }}">
+            <div class="v-history-head">
+              {% translate "Someone" as unknown_author %}
+              <span class="v-history-who">{{ note.author|default:unknown_author }}</span>
+              <time class="v-history-when" datetime="{{ note.created_at|date:'c' }}">
+                {{ note.created_at|date:"Y-m-d H:i" }}
+              </time>
+              {% can_delete_note note as may_delete_note %}
+              {% if may_delete_note %}
+                <form method="post"
+                      action="{% url "vantage:"|add:panel.slug|add:"-note-delete" object.pk note.pk %}"
+                      class="v-note-delete-form">
+                  {% csrf_token %}
+                  <button type="submit" class="v-btn v-btn-sm v-btn-ghost">{% translate "Delete" %}</button>
+                </form>
+              {% endif %}
+            </div>
+            <p class="v-history-note v-note-body">{{ note.body|linebreaksbr }}</p>
+          </li>
+        {% endfor %}
+      </ol>
+    {% else %}
+      <div class="v-card-body v-muted">
+        {% translate "No internal notes yet." %}
+      </div>
+    {% endif %}
+  </section>
+{% endif %}

@@ -896,13 +896,14 @@ class TestPage:
 
         hook = Webhook.objects.get()
         assert hook.secret
+        plain = webhooks.reveal_secret(hook)
+        assert plain != hook.secret  # sealed at rest
         assert hook.created_by.username == "boss"
         assert hook.resources == ["testapp.author"]
-        assert hook.secret.encode() in response.content
-        assert hook.secret.encode() not in boss.get(reverse(LIST)).content
+        assert plain.encode() in response.content
+        assert plain.encode() not in boss.get(reverse(LIST)).content
         assert (
-            hook.secret.encode()
-            not in boss.get(reverse("vantage:webhook-edit", args=[hook.pk])).content
+            plain.encode() not in boss.get(reverse("vantage:webhook-edit", args=[hook.pk])).content
         )
 
     def test_editing_keeps_the_secret_unless_a_new_one_is_asked_for(self, boss, hook):
@@ -914,7 +915,7 @@ class TestPage:
 
         boss.post(url, self.form(rotate_secret="on"))
         hook.refresh_from_db()
-        assert hook.secret != "s3cret"
+        assert webhooks.reveal_secret(hook) != "s3cret"
 
     def test_a_bad_address_is_refused_by_the_form(self, boss):
         for url in ("ftp://example.com/x", "http://169.254.169.254/x", "not a url"):

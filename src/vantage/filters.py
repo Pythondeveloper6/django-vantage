@@ -67,6 +67,7 @@ __all__ = [
     "BooleanFilter",
     "Choice",
     "ChoiceFilter",
+    "CustomFilter",
     "DateFilter",
     "FacetCost",
     "Filter",
@@ -228,6 +229,9 @@ class Filter:
             combined |= part
         return combined
 
+    def apply(self, queryset: QuerySet) -> QuerySet:
+        return self.queryset(queryset)
+
     def queryset(self, queryset: QuerySet) -> QuerySet:
         """Apply this filter, de-duplicating rows when the path is multi-valued."""
         predicate = self.q()
@@ -282,6 +286,97 @@ class Filter:
 
     def _isnull_q(self) -> Q:
         return Q(**{f"{self.path}{LOOKUP_SEP}isnull": True})
+
+
+class CustomFilter(Filter):
+    """A declarative, panel-defined filter: Vantage's ``SimpleListFilter``.
+
+    Subclass, set ``parameter_name`` and implement ``lookups()``, then implement
+    either ``predicate()`` (a single ``Q`` per value: cheap shared facet counts) or
+    ``queryset()`` (annotations, subqueries; never counted)::
+
+        class Overdue(CustomFilter):
+            title = "Due"
+            parameter_name = "overdue"
+            def lookups(self, request, panel):
+                return [("yes", "Overdue"), ("no", "Not overdue")]
+            def predicate(self, value):
+                return Q(due__lt=today) if value == "yes" else Q(due__gte=today)
+
+    Only values returned by ``lookups()`` survive parsing, so neither hook ever sees
+    a hostile query-string value.
+    """
+
+    title: Any = ""
+    parameter_name: str = ""  # type: ignore[assignment]  # a property on Filter
+    multi = False
+
+    def __init__(self, panel: Any = None, params: Any = None, request: Any = None) -> None:
+        self.panel = panel
+        self.request = request
+        self.path = self.parameter_name
+        self.hops = []
+        self.field = None
+        self.is_multivalued = False
+        self._lookups = [(str(k), str(label)) for k, label in self.lookups(request, panel)]
+        self._allowed = {key for key, _label in self._lookups}
+        self.values = self.parse(params if params is not None else QueryDict())
+        self.cost = self.classify()
+        self._counts = None
+
+    def __repr__(self) -> str:
+        return f"<{type(self).__name__} {self.parameter_name}={self.values!r}>"
+
+    def lookups(self, request: Any, panel: Any) -> Any:
+        raise NotImplementedError("CustomFilter subclasses must define lookups().")
+
+    def predicate(self, value: str) -> Q | None:
+        raise NotImplementedError
+
+    @classmethod
+    def _has_predicate(cls) -> bool:
+        return cls.predicate is not CustomFilter.predicate
+
+    @property
+    def label(self) -> str:
+        if self.title:
+            return str(self.title)
+        return capfirst(self.parameter_name.replace("_", " "))
+
+    def clean(self, value: str) -> str | None:
+        return value if value in self._allowed else None
+
+    def options(self) -> list[tuple[str, str]]:
+        return self._lookups
+
+    def classify(self) -> FacetCost:
+        return FacetCost.CHEAP if self._has_predicate() else FacetCost.NEVER
+
+    def value_q(self, value: str) -> Q | None:
+        if not self._has_predicate() or value not in self._allowed:
+            return None
+        return self.predicate(value)
+
+    def q(self) -> Q | None:
+        # Facet narrowing (_narrow) uses q(); a queryset()-based filter has no Q and is
+        # therefore not folded into other filters' counts. shortcut: counts for other
+        # filters ignore it, upgrade if that proves confusing.
+        return super().q() if self._has_predicate() else None
+
+    def queryset(self, request: Any, queryset: QuerySet, value: Any) -> QuerySet:  # type: ignore[override]
+        """Override for filters that need annotations/subqueries and no single ``Q``.
+
+        ``value`` is one accepted lookup key, or a list of them when ``multi``.
+        """
+        raise NotImplementedError("Define predicate() or queryset() on a CustomFilter.")
+
+    def apply(self, queryset: QuerySet) -> QuerySet:
+        if not self.values:
+            return queryset
+        if self._has_predicate():
+            return Filter.queryset(self, queryset)  # type: ignore[call-arg]
+        value = list(self.values) if self.multi else self.values[0]
+        return self.queryset(self.request, queryset, value)
 
 
 # ── concrete filters ────────────────────────────────────────────────────────
@@ -469,7 +564,8 @@ class RelatedFilter(Filter):
             # Too many to render as checkboxes, and too many to count: the aggregate
             # would carry one CASE WHEN per row of the related table.
             self.cost = FacetCost.COSTLY
-            objects = list(queryset.filter(pk__in=self.values)) if self.values else []
+            pks = [v for v in self.values if v != EMPTY]
+            objects = list(queryset.filter(pk__in=pks)) if pks else []
         from vantage.sensitive import safe_str
 
         return [(str(obj.pk), safe_str(obj)) for obj in objects] + self._empty_option()
@@ -564,20 +660,38 @@ def _filter_class_for(field: Any) -> type[Filter] | None:
     return None
 
 
-def build_filter(model: type[models.Model], path: str, params: Any = None) -> Filter | None:
-    """Build one filter, or return ``None`` when the path cannot carry one.
+def _custom_class(spec: Any) -> type[CustomFilter] | None:
+    if isinstance(spec, CustomFilter):
+        return type(spec)
+    if isinstance(spec, type) and issubclass(spec, CustomFilter):
+        return spec
+    return None
 
-    A path that does not resolve, or that resolves only partially because it ends in a
-    lookup such as ``created_at__year``, is rejected rather than guessed at: half an
-    understood path is how a filter silently widens a result set.
+
+def build_filter(
+    panel_or_model: Any, spec: Any, params: Any = None, request: Any = None
+) -> Filter | None:
+    """Build one filter from a field path or a :class:`CustomFilter` class/instance.
+
+    The first argument is a panel, or (for older callers) a bare model. A path that
+    does not resolve, or that resolves only partially because it ends in a lookup such
+    as ``created_at__year``, is rejected rather than guessed at: half an understood
+    path is how a filter silently widens a result set.
     """
-    hops = resolve_path(model, path)
-    if not hops or LOOKUP_SEP.join(hop.name for hop in hops) != path:
+    custom = _custom_class(spec)
+    if custom is not None:
+        panel = panel_or_model if hasattr(panel_or_model, "model") else None
+        return custom(panel, params, request)
+    model = getattr(panel_or_model, "model", panel_or_model)
+    if not isinstance(spec, str):
+        return None
+    hops = resolve_path(model, spec)
+    if not hops or LOOKUP_SEP.join(hop.name for hop in hops) != spec:
         return None
     filter_class = _filter_class_for(hops[-1].field)
     if filter_class is None:
         return None
-    return filter_class(path, hops, params)
+    return filter_class(spec, hops, params)
 
 
 def build_filters(
@@ -595,9 +709,16 @@ def build_filters(
     compute a disjunctive count.
     """
     params = _query_params(request)
+    # Sensitive/hidden stripping is path-based, so it only sees the string entries;
+    # custom filters declare no field path and pass straight through.
+    declared = panel._declared_list_filter(request)
+    paths = [e for e in declared if isinstance(e, str)]
+    kept = set(panel._without_hidden(request, panel._without_sensitive(paths)))
     filters = []
-    for path in panel.get_list_filter(request):
-        built = build_filter(panel.model, path, params)
+    for entry in declared:
+        if isinstance(entry, str) and entry not in kept:
+            continue
+        built = build_filter(panel, entry, params, request)
         if built is not None:
             filters.append(built)
 
@@ -615,7 +736,7 @@ def facets_requested(request: Any) -> bool:
 def apply_filters(queryset: QuerySet, filters: list[Filter]) -> QuerySet:
     """Apply every filter — AND across filters, OR within each."""
     for filt in filters:
-        queryset = filt.queryset(queryset)
+        queryset = filt.apply(queryset)
     return queryset
 
 
@@ -649,8 +770,11 @@ def apply_facet_counts(
         return
 
     # Counting distinct primary keys is only necessary — and only correct — when an
-    # applied filter joins a multi-valued relation and fans rows out.
-    distinct = any(filt.is_multivalued and filt.is_active for filt in filters)
+    # applied filter or the base queryset (e.g. a multi-valued search) joins a
+    # multi-valued relation and fans rows out.
+    distinct = bool(queryset.query.distinct) or any(
+        filt.is_multivalued and filt.is_active for filt in filters
+    )
     base = queryset.order_by()
 
     if shared:

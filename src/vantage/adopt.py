@@ -61,6 +61,7 @@ DIRECT: dict[str, str] = {
     "fields": "fields",
     "exclude": "exclude",
     "readonly_fields": "readonly_fields",
+    "prepopulated_fields": "prepopulated_fields",
     "fieldsets": "layout",
     "formfield_overrides": "formfield_overrides",
     "date_hierarchy": "list_filter",
@@ -535,6 +536,7 @@ _SCALAR_ORDER = (
     "fields",
     "exclude",
     "readonly_fields",
+    "prepopulated_fields",
 )
 
 

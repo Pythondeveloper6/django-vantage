@@ -356,14 +356,20 @@ class InlinePanelView(PanelView):
         row reaches the object check, and only that check produces a 403 — by then
         the user already knows the record is there, so there is nothing left to leak.
         """
-        queryset = self.permissions.filter_queryset(
-            self.request, self.panel.get_queryset(self.request), "view"
-        )
+        queryset = self.scoped_queryset()
         try:
             obj = queryset.filter(pk=pk).first()
         except (TypeError, ValueError, ValidationError):
             # A primary key of the wrong shape is a row that does not exist.
             obj = None
+        return self.authorise_row(obj, pk)
+
+    def scoped_queryset(self):
+        return self.permissions.filter_queryset(
+            self.request, self.panel.get_queryset(self.request), "view"
+        )
+
+    def authorise_row(self, obj, pk):
         if obj is None:
             raise Http404(f"No {self.panel.get_label().lower()} matches {pk!r}.")
         if not self.permissions.has_object_perm(self.request, self.panel.model, "change", obj):
@@ -430,8 +436,10 @@ class InlineWriteView(InlinePanelView):
         from vantage import approvals, audit
 
         pending = []
+        hold_all = approvals.agent_holds_all(request)
         for obj, form in saved:
-            audit.log_form_save(request, obj, form, change=True)
+            if not hold_all:
+                audit.log_form_save(request, obj, form, change=True)
             change_request = getattr(form, "vantage_pending", None)
             if change_request is not None:
                 approvals.announce(request, obj, change_request)
@@ -464,9 +472,15 @@ class InlineWriteView(InlinePanelView):
             raise BadRequest(f"A changeset may carry at most {MAX_ROWS_PER_SAVE} rows.")
 
         rows = []
+        seen: set[str] = set()
         for entry in changes:
             if not isinstance(entry, dict) or "pk" not in entry:
                 raise BadRequest("Every change needs a 'pk'.")
+            # Two entries for one row would both claim the same version, and the second
+            # would silently overwrite the first.
+            if str(entry["pk"]) in seen:
+                raise BadRequest("A row may appear only once in a changeset.")
+            seen.add(str(entry["pk"]))
             fields = entry.get("fields")
             if not isinstance(fields, dict):
                 raise BadRequest("Every change needs a 'fields' object.")
@@ -499,14 +513,28 @@ class InlineWriteView(InlinePanelView):
         anything is reported, so a changeset with three bad cells takes one round trip
         to fix rather than three.
         """
+        from vantage import approvals
+
         conflicts: list[dict[str, Any]] = []
         errors: list[dict[str, Any]] = []
         saved: list[tuple[Any, forms.ModelForm]] = []
 
         with transaction.atomic(using=router.db_for_write(self.panel.model)):
             capture = getattr(self, "capture", None)
+            hold_all = approvals.agent_holds_all(self.request)
+            # One query for the whole changeset rather than one per row.
+            try:
+                fetched = {
+                    str(found.pk): found
+                    for found in self.scoped_queryset().filter(pk__in=[r["pk"] for r in rows])
+                }
+            except (TypeError, ValueError, ValidationError):
+                fetched = None  # a malformed pk somewhere: let each row answer for itself
             for row in rows:
-                obj = self.get_row(row["pk"])
+                if fetched is None:
+                    obj = self.get_row(row["pk"])
+                else:
+                    obj = self.authorise_row(fetched.get(str(row["pk"])), row["pk"])
                 if capture is not None:
                     # Before the form is bound: validating it writes the new values
                     # onto ``obj``, and the "before" would already be the "after".
@@ -516,7 +544,8 @@ class InlineWriteView(InlinePanelView):
                     errors.append({"pk": str(obj.pk), "fields": form_errors(form)})
                     continue
                 try:
-                    concurrency.claim(obj, row["version"])
+                    # A held agent write changes nothing, so it only checks the version.
+                    (concurrency.peek if hold_all else concurrency.claim)(obj, row["version"])
                 except concurrency.StaleWrite as stale:
                     conflicts.append(self.conflict(stale, row["fields"]))
                     continue
@@ -551,6 +580,10 @@ class InlineWriteView(InlinePanelView):
         # A cell on a field that needs approval goes back to its stored value and
         # becomes a pending request; the rest of the row saves. See vantage.approvals.
         approvals.withhold(self.request, self.panel, saved, form)
+        if approvals.agent_holds_all(self.request):
+            # Every cell is held (withhold refuses otherwise): nothing to write, as in
+            # formviews.save_form.
+            return saved
         # The grid posts arbitrary columns, so it can post the tenant column too.
         # A no-op unless tenancy is on; a 403 when the value would cross a boundary.
         enforce_tenant(self.request, saved)

@@ -171,11 +171,13 @@ class WebhookEditView(WebhookView):
         changed = [name for name in form.changed_data if name != "rotate_secret"]
         secret = ""
         if creating or form.cleaned_data.get("rotate_secret"):
-            secret = hook.secret = webhooks.new_secret()
+            secret = webhooks.new_secret()
             changed.append("secret")
         if creating:
             hook.created_by = request.user
         hook.save()
+        if secret:
+            webhooks.set_secret(hook, secret)
         # The secret is recorded as having changed, never with its value.
         self.audit(
             VantageLogEntry.Action.CREATE if creating else VantageLogEntry.Action.UPDATE,

@@ -369,7 +369,10 @@ class SearchSelect(forms.Select):
         # picker, however few rows it has, while a single-valued one waits for the
         # threshold.
         self.searchable = (
-            self.truncated or self.allow_multiple_selected or _picker_is_unconditional()
+            self.truncated
+            or self.allow_multiple_selected
+            or _picker_is_unconditional()
+            or bool(self.attrs.get("data-vantage-depends-parent"))
         )
         if self.truncated:
             rows = rows[:PAGE_SIZE]
@@ -966,7 +969,17 @@ def formfield_callback_for(panel_or_model: Any) -> Callable[..., forms.Field | N
     overrides = getattr(panel_or_model, "formfield_overrides", None) or {}
     per_field = getattr(panel_or_model, "widgets", None) or {}
     markdown = frozenset(getattr(panel_or_model, "markdown_fields", None) or ())
-    if not overrides and not per_field and not markdown:
+    depends_on = (
+        panel_or_model.get_depends_on()
+        if callable(getattr(panel_or_model, "get_depends_on", None))
+        else {}
+    )
+    prepopulated = (
+        panel_or_model.get_prepopulated_fields()
+        if callable(getattr(panel_or_model, "get_prepopulated_fields", None))
+        else {}
+    )
+    if not overrides and not per_field and not markdown and not depends_on and not prepopulated:
         return _formfield_callback
 
     def callback(db_field: models.Field, **kwargs: Any) -> forms.Field | None:
@@ -979,7 +992,39 @@ def formfield_callback_for(panel_or_model: Any) -> Callable[..., forms.Field | N
         widget = per_field.get(db_field.name)
         if widget is not None:
             kwargs["widget"] = copy.deepcopy(widget) if isinstance(widget, forms.Widget) else widget
-        return _formfield_callback(db_field, **kwargs)
+        formfield = _formfield_callback(db_field, **kwargs)
+        if formfield is None:
+            return None
+
+        if db_field.name in depends_on:
+            parent_field, target_field = depends_on[db_field.name]
+            if isinstance(formfield.widget, forms.Select) and not isinstance(
+                formfield.widget, SearchSelect
+            ):
+                replacement_cls = (
+                    SearchSelectMultiple
+                    if isinstance(formfield.widget, forms.SelectMultiple)
+                    else SearchSelect
+                )
+                formfield.widget = replacement_cls(
+                    attrs=dict(formfield.widget.attrs),
+                    choices=formfield.widget.choices,
+                )
+            formfield.widget.attrs["data-vantage-depends-parent"] = parent_field
+            formfield.widget.attrs["data-vantage-depends-field"] = target_field
+            formfield.widget.attrs["data-vantage-search"] = "1"
+
+        if db_field.name in prepopulated:
+            sources = prepopulated[db_field.name]
+            if sources:
+                formfield.widget.attrs["data-vantage-prepopulate-from"] = ",".join(sources)
+                max_length = getattr(db_field, "max_length", None) or getattr(
+                    formfield, "max_length", None
+                )
+                if max_length:
+                    formfield.widget.attrs["data-vantage-prepopulate-max"] = str(max_length)
+
+        return formfield
 
     return callback
 

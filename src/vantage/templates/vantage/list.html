@@ -1,6 +1,8 @@
 {% extends "vantage/base.html" %}
 {% load static vantage vantage_inline vantage_slots i18n %}
 
+{% block head %}{% if list_modes or not list_mode.is_table %}<link rel="stylesheet" href="{% static 'vantage/vantage-listviews.css' %}">{% endif %}{% endblock %}
+
 {% block content %}
 {% comment %}
   Resolved once, then handed to every tag that needs it. The allowlist behind it walks
@@ -64,6 +66,17 @@
      {% if inline.enabled and rows %}data-inline data-inline-save-url="{{ inline.save_url }}" data-inline-validate-url="{{ inline.validate_url }}"{% endif %}
      {% if list_prefs %}data-col-width-min="{{ list_prefs.column_width_min }}" data-col-width-max="{{ list_prefs.column_width_max }}"{% endif %}>
 
+{% if list_tabs %}
+  <nav class="v-list-tabs" aria-label="{% translate "Quick filters" %}">
+    {% for tab in list_tabs %}
+      <a class="v-list-tab{% if tab.active %} is-active{% endif %}" href="{{ tab.url }}"{% if tab.active %} aria-current="page"{% endif %}>
+        <span>{{ tab.label }}</span>
+        {% if tab.count is not None %}<span class="v-list-tab-count">{{ tab.count }}</span>{% endif %}
+      </a>
+    {% endfor %}
+  </nav>
+{% endif %}
+
 {% if searchable or rows or saved_view_write_url or timeline_field or patterns.soft_delete or has_active_filters or list_modes %}
   {% include "vantage/partials/list_toolbar.html" %}
 {% endif %}
@@ -119,7 +132,6 @@
   honours the search and the filters without knowing they exist.
 {% endcomment %}
 {% if not list_mode.is_table %}
-  <link rel="stylesheet" href="{% static 'vantage/vantage-listviews.css' %}">
   {% include list_mode.template %}
 {% else %}
 {% comment %}
@@ -380,7 +392,7 @@
     without anything looking wrong.
   {% endcomment %}
   <form id="v-inline-form" class="v-inline-form" data-inline-sink
-        aria-hidden="true" onsubmit="return false"></form>
+        aria-hidden="true"></form>
 
   {% comment %}
     The changeset bar. Persistent rather than a toast: it is the review step, and a

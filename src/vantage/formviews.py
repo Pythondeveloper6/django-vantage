@@ -858,9 +858,10 @@ class DeleteView(RecordView):
             from vantage import audit, undo
 
             undo.arm(request, self.panel)
-            audit.log_delete(request, self.object, soft=True)
             with transaction.atomic(using=router.db_for_write(self.panel.model)):
                 self.soft_delete(pattern)
+            # After the commit: an entry for a write that rolled back is a false record.
+            audit.log_delete(request, self.object, soft=True)
             offered = self.offer_undo(label)
             messages.success(
                 request,
@@ -882,11 +883,20 @@ class DeleteView(RecordView):
         from vantage import audit, undo
 
         undo.arm(request, self.panel)
+        pk = self.object.pk
+        try:
+            with transaction.atomic(using=router.db_for_write(self.panel.model)):
+                # ``self.object.delete()`` exactly, unless an undo snapshot can be taken
+                # safely — see vantage.undo for every case in which it cannot.
+                outcome = undo.delete(self.panel, self.object, request=request)
+        except (ProtectedError, RestrictedError) as exc:
+            # A row that appeared since the cascade was collected: refuse, as above.
+            messages.error(request, _blocked_message(type(self.object), exc))
+            return self.render_to_response(self.get_context_data(cascade=cascade), status=409)
+        # After the commit, with the pk ``Model.delete()`` blanked put back, so the entry
+        # names the record and is never written for a delete that rolled back.
+        self.object.pk = pk
         audit.log_delete(request, self.object)
-        with transaction.atomic(using=router.db_for_write(self.panel.model)):
-            # ``self.object.delete()`` exactly, unless an undo snapshot can be taken
-            # safely — see vantage.undo for every case in which it cannot.
-            outcome = undo.delete(self.panel, self.object, request=request)
         self._undo_steps = [outcome.step] if outcome.step is not None else []
         offered = self.offer_undo(label)
         messages.success(
@@ -1010,7 +1020,6 @@ class RestoreView(RecordView):
 
         from vantage import audit
 
-        audit.log_restore(request, self.object)
         with transaction.atomic(using=router.db_for_write(self.panel.model)):
             # ``update`` rather than ``save()``, for the same reason the soft delete
             # uses it: coming out of the trash is not an edit, and should not stamp an
@@ -1018,6 +1027,7 @@ class RestoreView(RecordView):
             self.panel.model._base_manager.filter(pk=self.object.pk).update(
                 **{pattern.field: False if pattern.kind == "boolean" else None}
             )
+        audit.log_restore(request, self.object)
 
         messages.success(
             request,

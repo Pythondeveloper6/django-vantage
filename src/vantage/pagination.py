@@ -478,17 +478,18 @@ class KeysetPaginator:
             rows.reverse()
 
         # Walking backwards proves a next page exists, and vice versa: the cursor row
-        # itself is on the other side of the window.
-        has_next = has_extra if not backwards else bool(token)
-        has_previous = bool(token) if not backwards else has_extra
+        # itself is on the other side of the window. Both require at least one row on
+        # this page — an empty page past the end of the table has no anchor to step from.
+        has_next = bool(rows) and (has_extra if not backwards else bool(token))
+        has_previous = bool(rows) and (bool(token) if not backwards else has_extra)
         return KeysetPage(
             object_list=rows,
             has_next=has_next,
             has_previous=has_previous,
-            next_cursor=self.cursor_for(rows[-1]) if rows and has_next else None,
+            next_cursor=self.cursor_for(rows[-1]) if has_next else None,
             previous_cursor=(
                 encode_cursor([getattr(rows[0], term.name) for term in self.terms], backwards=True)
-                if rows and has_previous
+                if has_previous
                 else None
             ),
         )

@@ -39,7 +39,7 @@ from django.test import RequestFactory
 from django.urls import reverse
 from django.utils import timezone
 
-from vantage import agentdata, agents
+from vantage import agentdata, agents, tenancy
 from vantage.api import ApiError, ApiView, RateLimited, error_response
 
 __all__ = [
@@ -438,15 +438,18 @@ class McpServer:
             params = {}
         if not isinstance(params, dict):
             return _rpc_error(request_id, INVALID_PARAMS, "'params' must be an object.")
-        if not has_id or method.startswith("notifications/"):
-            return None
-
+        notification = not has_id or method.startswith("notifications/")
+        # Before the notification early-return: a flood of notifications spends budget too.
         try:
             agents.check_rate(self.base)
         except RateLimited as exc:
+            if notification:
+                return None
             return _rpc_error(
                 request_id, RATE_LIMITED, exc.detail, {"retry_after": exc.retry_after}
             )
+        if notification:
+            return None
         handler = {
             "initialize": self._initialize,
             "ping": lambda p: {},
@@ -545,8 +548,10 @@ class McpServer:
         request._vantage_run_key = getattr(base, "_vantage_run_key", None)
         request.vantage_run = agents.current_run(base)
         request.session = {}
+        tenancy.bind(request, tenancy.current(base))
         view = _internal(view_class).as_view(site=self.site)
-        response = view(request, **url_kwargs)
+        with tenancy.tenant_context(request):
+            response = view(request, **url_kwargs)
         data = None
         if response.content:
             try:
@@ -852,7 +857,10 @@ def origin_allowed(request) -> bool:
     if not parts.scheme or not parts.netloc:
         return False
     try:
-        if parts.netloc.lower() == request.get_host().lower():
+        if (
+            parts.netloc.lower() == request.get_host().lower()
+            and parts.scheme.lower() == request.scheme.lower()
+        ):
             return True
     except Exception:
         return False

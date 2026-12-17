@@ -52,12 +52,14 @@ from tempfile import gettempdir
 from typing import Any
 
 from django.core.exceptions import ValidationError
+from django.core.files.base import ContentFile
 from django.db import DatabaseError, router, transaction
 from django.db.models import Model
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 
 from vantage.inference import infer_list_link
+from vantage.sensitive import is_hashed
 from vantage.widgets import FieldKind, build_form_class, classify, infer_form_fields
 
 __all__ = [
@@ -435,9 +437,20 @@ def importable_fields(panel, request=None, permissions=None) -> list[FieldOption
     names = list(declared) if declared else infer_form_fields(model)
 
     secret = panel.get_sensitive_fields() if hasattr(panel, "get_sensitive_fields") else ()
+    rules = None
+    if request is not None:
+        from vantage import fieldperms
+
+        rules = fieldperms.access(request, panel)
     options: list[FieldOption] = []
     for name in names:
         if name in readonly or name in excluded:
+            continue
+        # Hidden and read-only for this person: a column naming either is not written.
+        if rules is not None and not rules.can_change(name):
+            continue
+        # A hashed value cannot be set from a cell: it would be stored as plain text.
+        if name in secret and is_hashed(model, name):
             continue
         field = _model_field(model, name)
         if field is None:
@@ -1463,10 +1476,90 @@ def _paths(token: str) -> tuple[Path, Path, Path]:
     )
 
 
+# ── pluggable storage ───────────────────────────────────────────────────────
+#
+# ``VANTAGE["IMPORT_STORAGE"]`` names a ``STORAGES`` alias. Set, the stash lives there
+# (so every web host sees it) under ``vantage-imports/``; unset, it stays in the local
+# private temp directory above. Names are built only from a token that passed TOKEN_RE.
+
+_PREFIX = "vantage-imports"
+
+
+def _storage():
+    from vantage.conf import vantage_settings
+
+    alias = vantage_settings.IMPORT_STORAGE
+    if not alias:
+        return None
+    from django.core.files.storage import storages
+
+    return storages[alias]
+
+
+def _s_put(storage, name: str, data: bytes) -> None:
+    if storage.exists(name):  # save() would otherwise pick a different name
+        storage.delete(name)
+    storage.save(name, ContentFile(data))
+
+
+def _s_get(storage, name: str) -> bytes:
+    try:
+        with storage.open(name, "rb") as handle:
+            return handle.read()
+    except (OSError, ValueError) as exc:
+        raise StashExpired(_("That upload is no longer available.")) from exc
+
+
+def _s_delete(storage, *names: str) -> None:
+    for name in names:
+        try:
+            storage.delete(name)
+        except OSError:  # pragma: no cover - backend-specific
+            pass
+
+
+def _s_names(token: str, errors: bool = False) -> tuple[str, str]:
+    base = f"{_PREFIX}/{'err-' if errors else ''}{token}"
+    return f"{base}.csv", f"{base}.meta.json"
+
+
+def _s_meta(storage, token: str, user, model_label: str, errors: bool = False) -> dict:
+    if not TOKEN_RE.match(token or ""):
+        raise StashExpired(_("That upload is no longer available."))
+    data_name, meta_name = _s_names(token, errors)
+    try:
+        meta = json.loads(_s_get(storage, meta_name))
+    except ValueError as exc:
+        raise StashExpired(_("That upload is no longer available.")) from exc
+    if meta.get("user_id") != user.pk or meta.get("model_label") != model_label:
+        raise StashExpired(_("That upload is no longer available."))
+    if time.time() - float(meta.get("created_at") or 0) > STASH_TTL:
+        _s_delete(storage, data_name, meta_name)
+        raise StashExpired(_("That upload has expired. Upload the file again."))
+    return meta
+
+
+def _s_stash(storage, token: str, *, user, model_label, filename, raw, errors=False) -> None:
+    data_name, meta_name = _s_names(token, errors)
+    _s_put(storage, data_name, raw)
+    meta = {
+        "created_at": time.time(),
+        "filename": filename,
+        "user_id": user.pk,
+        "model_label": model_label,
+        "size": len(raw),
+    }
+    _s_put(storage, meta_name, json.dumps(meta).encode("utf-8"))
+
+
 def stash_upload(*, user, model_label: str, filename: str, raw: bytes) -> str:
     """Write an upload to the stash and return its token."""
     sweep_stash()
     token = secrets.token_urlsafe(24)
+    storage = _storage()
+    if storage is not None:
+        _s_stash(storage, token, user=user, model_label=model_label, filename=filename, raw=raw)
+        return token
     data_path, meta_path, _errors = _paths(token)
     with open(data_path, "wb", opener=_private_opener) as handle:
         handle.write(raw)
@@ -1500,6 +1593,11 @@ def _meta(token: str, user, model_label: str) -> dict:
 
 
 def read_stash(*, user, model_label: str, token: str) -> Stashed:
+    storage = _storage()
+    if storage is not None:
+        meta = _s_meta(storage, token, user, model_label)
+        raw = _s_get(storage, _s_names(token)[0])
+        return Stashed(token=token, filename=str(meta.get("filename") or "import.csv"), raw=raw)
     meta = _meta(token, user, model_label)
     data_path, _meta_path, _errors = _paths(token)
     try:
@@ -1513,6 +1611,15 @@ def stash_errors(*, token: str, result: ImportResult) -> None:
     """Park the error report next to the upload so it can be downloaded afterwards."""
     if not TOKEN_RE.match(token or ""):  # pragma: no cover - callers hold a live token
         return
+    storage = _storage()
+    if storage is not None:
+        # The report outlives the upload (keep_report_only), so it carries its own
+        # owner record; the owner is read from the upload's metadata while it exists.
+        meta = json.loads(_s_get(storage, _s_names(token)[1]))
+        _s_put(storage, _s_names(token, True)[0], error_csv_bytes(result))
+        meta["created_at"] = time.time()
+        _s_put(storage, _s_names(token, True)[1], json.dumps(meta).encode("utf-8"))
+        return
     _data, _meta_path, error_path = _paths(token)
     error_path.unlink(missing_ok=True)
     with open(error_path, "wb", opener=_private_opener) as handle:
@@ -1520,6 +1627,10 @@ def stash_errors(*, token: str, result: ImportResult) -> None:
 
 
 def read_error_csv(*, user, model_label: str, token: str) -> bytes:
+    storage = _storage()
+    if storage is not None:
+        _s_meta(storage, token, user, model_label, errors=True)
+        return _s_get(storage, _s_names(token, True)[0])
     _meta(token, user, model_label)
     _data, _meta_path, error_path = _paths(token)
     try:
@@ -1531,6 +1642,10 @@ def read_error_csv(*, user, model_label: str, token: str) -> bytes:
 def discard_stash(token: str) -> None:
     """Delete the upload. Safe to call twice, and on a token that never existed."""
     if not TOKEN_RE.match(token or ""):
+        return
+    storage = _storage()
+    if storage is not None:
+        _s_delete(storage, *_s_names(token), *_s_names(token, True))
         return
     for path in _paths(token):
         path.unlink(missing_ok=True)
@@ -1545,6 +1660,10 @@ def keep_report_only(token: str) -> None:
     """
     if not TOKEN_RE.match(token or ""):  # pragma: no cover - callers hold a live token
         return
+    storage = _storage()
+    if storage is not None:
+        _s_delete(storage, *_s_names(token))
+        return
     data_path, _meta_path, _errors = _paths(token)
     data_path.unlink(missing_ok=True)
 
@@ -1558,6 +1677,9 @@ def sweep_stash(now: float | None = None) -> int:
     """
     moment = time.time() if now is None else now
     removed = 0
+    storage = _storage()
+    if storage is not None:
+        return _s_sweep(storage, moment)
     try:
         entries = list(_stash_dir().glob("*.json"))
     except OSError:  # pragma: no cover - the directory was just created
@@ -1569,5 +1691,29 @@ def sweep_stash(now: float | None = None) -> int:
             created = 0.0
         if moment - created > STASH_TTL:
             discard_stash(meta_path.stem)
+            removed += 1
+    return removed
+
+
+def _s_sweep(storage, moment: float) -> int:
+    try:
+        files = storage.listdir(_PREFIX)[1]
+    except (OSError, NotImplementedError):
+        return 0
+    removed = 0
+    for fname in files:
+        if not fname.endswith(".meta.json"):
+            continue
+        base = fname[: -len(".meta.json")]
+        if not TOKEN_RE.match(base.removeprefix("err-")):
+            continue
+        try:
+            created = float(
+                json.loads(_s_get(storage, f"{_PREFIX}/{fname}")).get("created_at") or 0
+            )
+        except (StashExpired, ValueError):
+            created = 0.0
+        if moment - created > STASH_TTL:
+            _s_delete(storage, f"{_PREFIX}/{base}.csv", f"{_PREFIX}/{fname}")
             removed += 1
     return removed

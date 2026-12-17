@@ -57,6 +57,33 @@
 
     var multiple = !!select.multiple;
     var base = select.id || "v-combo-" + ++uid;
+    var dependsParent =
+      select.getAttribute("data-vantage-depends-parent") ||
+      root.getAttribute("data-vantage-depends-parent") ||
+      "";
+    var dependsField =
+      select.getAttribute("data-vantage-depends-field") ||
+      root.getAttribute("data-vantage-depends-field") ||
+      dependsParent;
+
+    function findParentField() {
+      if (!dependsParent) return null;
+      var scope = select.form || document;
+      var name = select.name || "";
+      var dash = name.lastIndexOf("-");
+      var prefix = dash !== -1 ? name.slice(0, dash + 1) : "";
+      var candidates = prefix ? [prefix + dependsParent, dependsParent] : [dependsParent];
+      for (var i = 0; i < candidates.length; i++) {
+        if (scope.elements && scope.elements.namedItem) {
+          var named = scope.elements.namedItem(candidates[i]);
+          if (named) return named.length && !named.tagName ? named[0] : named;
+        }
+        var selector = '[name="' + candidates[i].replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"]';
+        var el = scope.querySelector(selector);
+        if (el) return el;
+      }
+      return null;
+    }
 
     /* ── the parts ─────────────────────────────────────────────────────────── */
 
@@ -426,9 +453,23 @@
       var mine = ++ticket;
       root.setAttribute("data-busy", "1");
 
+      var queryUrl =
+        url + "?model=" + encodeURIComponent(model) + "&q=" + encodeURIComponent(term);
+      if (dependsParent) {
+        var parentEl = findParentField();
+        var parentVal = parentEl ? String(parentEl.value || "").trim() : "";
+        if (parentVal !== "") {
+          queryUrl +=
+            "&depends_field=" +
+            encodeURIComponent(dependsField || dependsParent) +
+            "&depends_value=" +
+            encodeURIComponent(parentVal);
+        }
+      }
+
       window
         .fetch(
-          url + "?model=" + encodeURIComponent(model) + "&q=" + encodeURIComponent(term),
+          queryUrl,
           {
             credentials: "same-origin",
             headers: { Accept: "application/json" },
@@ -561,6 +602,45 @@
     pop.addEventListener("mousedown", function (event) {
       event.preventDefault();
     });
+
+    /* ── dependent parent binding ──────────────────────────────────────────── */
+
+    if (dependsParent) {
+      var parentControl = findParentField();
+      if (parentControl) {
+        parentControl.addEventListener("change", function () {
+          ++ticket;
+          if (timer) {
+            window.clearTimeout(timer);
+            timer = null;
+          }
+          if (inflight) {
+            inflight.abort();
+            inflight = null;
+          }
+          root.removeAttribute("data-busy");
+          list.textContent = "";
+          rows = [];
+          active = -1;
+          close(false);
+          if (multiple) {
+            var hadSelection = chosen().length > 0;
+            for (var i = 0; i < select.options.length; i++) {
+              select.options[i].selected = false;
+            }
+            input.value = "";
+            paintChips();
+            if (hadSelection) changed();
+          } else {
+            var hadValue = select.value !== "" || currentLabel() !== "";
+            if (hadValue) {
+              clearValue();
+            }
+            input.value = "";
+          }
+        });
+      }
+    }
 
     /* ── first paint ───────────────────────────────────────────────────────── */
 

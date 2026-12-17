@@ -38,6 +38,10 @@ DEFAULTS: dict[str, Any] = {
     # light/dark.
     "UI_THEME_TOGGLE": True,
     "CUSTOM_CSS": None,
+    # Serve pre-built core static bundles (vantage/bundles/vantage-core.css and .js)
+    # in place of the individual core files in base.html. Off by default for
+    # backwards compatibility with existing templates and tests.
+    "USE_BUNDLES": False,
     "LOGIN_IMAGE": None,
     # ── discovery ───────────────────────────────────────────────────────────
     "AUTO_REGISTER": True,
@@ -214,6 +218,11 @@ DEFAULTS: dict[str, Any] = {
     "LIST_STATEMENT_TIMEOUT_MS": 10_000,
     "IMPORT_MAX_BYTES": 5 * 1024 * 1024,
     "IMPORT_MAX_ROWS": 5000,
+    # A Django STORAGES alias to stash uploads in (multi-host deployments); None keeps
+    # the private local temp directory.
+    "IMPORT_STORAGE": None,
+    # Record-level internal notes shown on record detail pages.
+    "RECORD_NOTES": True,
     # Most rows an Excel or PDF export may carry. Both are built completely before the
     # first byte is sent, so a huge table would hold a worker and temp disk; over the
     # cap the export is refused (HTTP 413) rather than truncated. CSV, TSV and JSON
@@ -447,6 +456,10 @@ class VantageSettings:
         if not isinstance(user.get("PASSWORD_RESET", False), bool):
             raise ImproperlyConfigured(
                 f"VANTAGE['PASSWORD_RESET'] must be True or False; got {user['PASSWORD_RESET']!r}."
+            )
+        if not isinstance(user.get("USE_BUNDLES", False), bool):
+            raise ImproperlyConfigured(
+                f"VANTAGE['USE_BUNDLES'] must be True or False; got {user['USE_BUNDLES']!r}."
             )
         problem = two_factor_problem(user)
         if problem:
