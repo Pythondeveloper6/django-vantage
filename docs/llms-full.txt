@@ -1373,6 +1373,8 @@ defaults are skipped.
 | `vantage.E018` | `list_select_related` names something that is not a field path, or crosses a multi-valued relation `select_related` cannot follow |
 | `vantage.E019` | `related_tabs` is set to something other than `True`, `False` or `None` |
 | `vantage.E020` | A [removed attribute](#removed-attributes) — currently only `permissions` — is still set |
+| `vantage.E022` | A `CustomFilter` in `list_filter` has no `parameter_name` |
+| `vantage.E023` | Two filters in `list_filter` share the same `parameter_name` |
 | `vantage.E070` | `list_views` is not a non-empty list, or names a view that does not exist |
 | `vantage.E071` | `list_views` names a view the model has no field for |
 | `vantage.E072` | `kanban_field` is not a local field with 2–12 choices, or a `BooleanField` |
@@ -1385,6 +1387,7 @@ defaults are skipped.
 | `vantage.E077` | `undo` is set to something other than `True`, `False` or `None` |
 | `vantage.E091` | `history` is set to something other than `True`, `False`, `"view"` or `None` |
 | `vantage.E092` | `history = True` while `VANTAGE["AUDIT_LOG"]` is off |
+| `vantage.E093` | `list_tabs` is not a sequence of `(label, Q \| None)`, `(key, label, Q \| None)` or `ListTab` entries |
 | `vantage.E090` | `sensitive_fields` is not a list, or names something that is not a field or attribute |
 | `vantage.W090` | `list_search`/`search_fields`, `list_filter` or `ordering` explicitly names a [sensitive field](sensitive-fields.md); it is dropped at request time |
 | `vantage.E105` | `requires_approval` is not a list of field names |
@@ -9873,6 +9876,9 @@ strictness, so an item that cannot be shown is omitted.
 | `UPLOAD_ACTIVE_SUFFIXES` | `()` | — | Active-content extensions (`.svg`, `.html`, `.xml`, `.js`…) a plain `FileField` may accept, e.g. `[".svg"]`. Empty refuses them all; an accepted file is still scanned for script — see [Security](security.md#active-content-uploads) |
 | `IMPORT_MAX_BYTES` | `5242880` (5 MiB) | — | Largest file the CSV importer will read |
 | `IMPORT_MAX_ROWS` | `5000` | — | Most rows the CSV importer will read |
+| `IMPORT_STORAGE` | `None` | — | Django `STORAGES` alias for stashing CSV import uploads and error reports across processes (e.g. `"default"`). `None` uses a private local temp directory |
+| `RECORD_NOTES` | `True` | — | Show the internal record-notes panel on record detail pages |
+| `USE_BUNDLES` | `False` | — | Serve prebuilt `vantage-core.css` and `vantage-core.js` bundles instead of separate core static files |
 | `EXPORT_BINARY_MAX_ROWS` | `100000` | — | Most rows an Excel or PDF export may carry. Over it the export is refused with HTTP 413 (never truncated); CSV, TSV and JSON are not capped. Excel's own ceiling is 1,048,575 data rows |
 
 The login throttle, rate limits and upload ceiling are behaviour keys too, documented
@@ -10101,7 +10107,8 @@ RICHTEXT_EDITOR  RICHTEXT_EXTRA_TAGS  RICHTEXT_EXTRA_ATTRIBUTES  RICHTEXT_URL_SC
 LOGIN_THROTTLE  LOGIN_THROTTLE_LIMIT  LOGIN_THROTTLE_WINDOW
 LOGIN_THROTTLE_CACHE  LOGIN_THROTTLE_IP_HEADER
 RATE_LIMIT  RATE_LIMIT_CACHE  RATE_LIMITS  UPLOAD_MAX_BYTES  UPLOAD_ACTIVE_SUFFIXES
-IMPORT_MAX_BYTES  IMPORT_MAX_ROWS  EXPORT_BINARY_MAX_ROWS
+IMPORT_MAX_BYTES  IMPORT_MAX_ROWS  IMPORT_STORAGE  EXPORT_BINARY_MAX_ROWS
+RECORD_NOTES  USE_BUNDLES
 
 PASSWORD_RESET  PASSWORD_RESET_TIMEOUT_MINUTES  PASSWORD_RESET_BASE_URL
 
@@ -10691,6 +10698,17 @@ safe path; the linked pages explain why.
   `pending` count means no worker is consuming the queue named by `JOB_QUEUE`.
 - Webhook retries are sent by `python manage.py vantage_webhooks`, normally from cron;
   run it by hand to drain the queue.
+
+### Routine housekeeping
+
+Run one command from cron (daily or hourly) to purge expired undo snapshots, old
+background jobs, terminal webhook deliveries, old report runs and old agent runs:
+
+```bash
+python manage.py vantage_cleanup --dry-run   # preview counts
+python manage.py vantage_cleanup             # delete expired rows
+python manage.py vantage_cleanup --only jobs,webhooks --days 14
+```
 
 ### After an upgrade
 
@@ -12252,7 +12270,7 @@ URL: https://pythondeveloper6.github.io/django-vantage/faq/
 
 ## How finished is this?
 
-**Beta.** The version is `0.3.0b1`, the first beta, and the PyPI classifier is
+**Beta.** The version is `0.3.0b2`, and the PyPI classifier is
 `Development Status :: 4 - Beta`. Beta means the feature set is complete for the
 package's scope and the settings and panel attributes classified *stable* are frozen;
 it does not mean the package has had an outside review.
@@ -12266,10 +12284,8 @@ What that means in practice:
 - **The API has a contract.** Every setting and panel attribute is classified as
   *stable* (frozen, changed only through a deprecation cycle) or *provisional* (new
   since the last release). See [API stability](api-stability.md). Pin an exact version
-  (`django-vantage==0.3.0b1`) while it is pre-1.0, and run
+  (`django-vantage==0.3.0b2`) while it is pre-1.0, and run
   `manage.py vantage_upgrade_check` before upgrading.
-- **Several features are declared but not wired up.** They are listed below rather than
-  glossed over.
 
 Use it on internal tools and back-offices. It has not yet been through an independent
 security audit or a published large-deployment validation; read the
@@ -12372,19 +12388,18 @@ features now. See [Editable inlines](forms.md#editable-inlines),
 [Overriding a widget](forms.md#overriding-a-widget).
 
 **The JSON API is built.** [`vantage.api`](api.md) is a full read/write API over every
-registered panel — cursor pagination, optimistic concurrency, the same permission and
-validation path the HTML pages use. It has no file-upload endpoint (a JSON body cannot
-carry binary data) and no bulk-action, saved-view or import/export endpoints yet; see
-[what it does not do](api.md#what-this-api-does-not-do) for the current edge.
+registered panel — cursor pagination, optimistic concurrency, bulk actions, saved views,
+import/export, file uploads, and the same permission and validation path the HTML pages
+use. See [the JSON API documentation](api.md) for the full endpoint surface and current
+limits.
 
 ### Deliberately not done
 
 | | Why |
 |---|---|
-| **Authentication itself** | Vantage ships *styled* sign-in, sign-out and change-password views over `django.contrib.auth`'s own forms, and no more. Password reset, MFA and SSO are the auth stack's job |
+| **Authentication itself** | Vantage ships *styled* sign-in, sign-out and change-password views over `django.contrib.auth`'s own forms. Password reset (`PASSWORD_RESET`), TOTP two-factor sign-in (`TWO_FACTOR`), and SSO role mapping (`SSO`) are built in as opt-in features; identity providers, WebAuthn/passkeys and full SSO protocol handling remain your auth stack's job |
 | **Row history** | Vantage's audit log records what a *person did in the panel* (and, opt-in per model, saves made outside it via `TRACK_EXTERNAL_CHANGES`, with no extra table or migration in your app). Row history means a model and a migration in **your** app and roughly double the write volume; django-simple-history is the right tool, and it is soft-detected and rendered alongside when you have chosen it |
 | **`raw_id_fields`, `autocomplete_fields`, `filter_horizontal` / `filter_vertical`** | The relation widget already searches above 50 rows. These are three names for one behaviour |
-| **`prepopulated_fields`** | Slug prepopulation |
 | **`save_as`, `save_on_top`, `actions_on_top` / `actions_on_bottom`** | Chrome placement is fixed |
 | **Search prefixes `^`, `=`, `@`** | Every path is `icontains`. A prefix in a path is stripped |
 | **Auto-enabling django-guardian** | Whether object permissions narrow the admin is a policy decision, not a consequence of having a package installed. Set `PERMISSIONS` explicitly |
@@ -12402,11 +12417,12 @@ carry binary data) and no bulk-action, saved-view or import/export endpoints yet
   warns if a policy is configured without it. A handful of inline `style` attributes
   remain, which no nonce can cover — see
   [Content-Security-Policy](security.md#content-security-policy) for the exact policy.
-- **The import wizard stashes the uploaded file on local disk.** Running more than one
-  process needs sticky sessions or a shared filesystem between the preview and the
-  commit.
-- **Multiple sites share one settings dict.** Branding, `NAV` and the permission
-  resolver are global.
+- **The import wizard defaults to stashing uploads on local disk.** For multi-process or
+  container deployments without sticky sessions, set `VANTAGE["IMPORT_STORAGE"]` to a
+  shared Django `STORAGES` alias (e.g. `"default"`).
+- **Per-site overrides live on `VantageSite(...)`.** Pass `title`, `brand_color`,
+  `theme`, `ui_theme`, `nav`, `permissions`, or `settings={...}` when instantiating a
+  second `VantageSite` to override the global `VANTAGE` defaults for that site.
 - **A tree spanning pages** shows a child whose parent is on another page as a root. That
   is the honest answer rather than a recursive lookup per row, but it can look odd.
 
@@ -12418,11 +12434,14 @@ ship in the wheel. `collectstatic` is the whole deployment story for assets.
 
 ## Does it need a database table?
 
-It creates four (plus one for background jobs), for site configuration, the audit log,
-saved views and per-list preferences. Each is optional in practice: if the table is
-missing, the layer that uses it silently falls back to what the code says. That is not
-laziness — a settings layer that raises when its own table is absent makes the migration
-that would create the table impossible to run.
+It creates 21 tables — covering site and navigation configuration, the audit log, saved
+views (with grants and user state), per-list preferences, dashboard layouts, background
+jobs, undo snapshots, two-factor devices and recovery codes, webhooks and deliveries,
+scheduled reports and runs, approval requests, field permissions, elevated access grants,
+AI-agent identities and runs, and internal record notes. Each is optional in practice: if a table is missing,
+the layer that uses it silently falls back to what the code says. That is not laziness —
+a settings layer that raises when its own table is absent makes the migration that would
+create the table impossible to run.
 
 ## Which optional packages does it use?
 
@@ -12532,13 +12551,27 @@ URL: https://pythondeveloper6.github.io/django-vantage/roadmap/
 
 # Roadmap
 
-Everything that was on this page is built and waiting for the next release. Each item
-links to its documentation, and the [changelog](https://github.com/Pythondeveloper6/django-vantage/blob/main/CHANGELOG.md)
-lists the details and the known limitations. Ideas and use cases for what comes after
-are welcome in the
-[issue tracker](https://github.com/Pythondeveloper6/django-vantage/issues).
+Everything previously listed on this roadmap shipped in `0.3.0b1`, and the current
+release branch adds custom filter classes, quick list tabs, chained comboboxes,
+prepopulated fields, record internal notes, per-site configuration, pluggable import
+storage, prebuilt static bundles, and `manage.py vantage_cleanup`. See the
+[changelog](https://github.com/Pythondeveloper6/django-vantage/blob/main/CHANGELOG.md)
+for details, and open an issue in the
+[issue tracker](https://github.com/Pythondeveloper6/django-vantage/issues) to vote on
+or propose what comes next.
 
-## In the next release
+## Planned (`0.4.0`)
+
+- **Parameterized actions (`@action(..., form=...)`):** attach a Django `Form` to bulk or row actions so operators can supply parameters (reason, assignee, amount) before running.
+- **Read-replica routing (`VANTAGE["READ_DATABASE"]`):** route heavy list, export, chart, report, and data-quality reads to a configured read replica.
+- **Conditional form fields (`ModelPanel.show_when`):** declaratively show or hide fields based on other field values.
+- **IP / CIDR allowlist & session revocation (`VANTAGE["ALLOWED_IPS"]`):** restrict panel access to trusted networks and revoke active staff sessions in one click.
+
+## Exploring (`0.5.0+`)
+
+- Quick-create (`+`) modal on FK comboboxes, side-by-side record compare/diff, structured `JSONField` editor, SIEM audit streaming, scheduled/future-dated changes, and multi-step `Wizard` layouts. See [TODO.md](https://github.com/Pythondeveloper6/django-vantage/blob/main/TODO.md) for the full engineering backlog.
+
+## Shipped in 0.3.0b1
 
 ### Records
 

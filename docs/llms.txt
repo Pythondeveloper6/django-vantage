@@ -14,8 +14,8 @@ Full text of every page below, in one file: https://pythondeveloper6.github.io/d
 - [Migrating from django.contrib.admin](https://pythondeveloper6.github.io/django-vantage/migrating-from-django-admin/): A project with a hundred models and years of admin.py should not switch in one deploy. The path below keeps both panels running, moves one batch of models at a time, and leaves the old admin in place until you choose to remove it.
 - [Plugin compatibility](https://pythondeveloper6.github.io/django-vantage/plugin-compatibility/): django.contrib.admin has a large ecosystem of packages that subclass ModelAdmin, inject templates or register widgets.
 - [Vantage vs Unfold](https://pythondeveloper6.github.io/django-vantage/comparison/): This is a comparison of approach, written from the Vantage side, so read it with that in mind. It lists what is different and when each is the better choice.
-- [FAQ](https://pythondeveloper6.github.io/django-vantage/faq/): Beta. The version is 0.3.0b1, the first beta, and the PyPI classifier is Development Status :: 4 - Beta.
-- [Roadmap](https://pythondeveloper6.github.io/django-vantage/roadmap/): Everything that was on this page is built and waiting for the next release. Each item links to its documentation, and the changelog lists the details and the known limitations.
+- [FAQ](https://pythondeveloper6.github.io/django-vantage/faq/): Beta. The version is 0.3.0b2, and the PyPI classifier is Development Status :: 4 - Beta.
+- [Roadmap](https://pythondeveloper6.github.io/django-vantage/roadmap/): Everything previously listed on this roadmap shipped in 0.3.0b1, and the current release branch adds custom filter classes, quick list tabs, chained comboboxes, prepopulated fields, record internal notes, per-site configuration, pluggable...
 
 ## Guide
 

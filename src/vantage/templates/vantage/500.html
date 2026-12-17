@@ -34,7 +34,7 @@
 {% comment %} Copied from theme.py's NO_FLASH_SCRIPT rather than interpolated, for the same
    reason as everything else on this page: importing it would mean importing the
    package, and the package is a suspect. It reads localStorage and nothing else. {% endcomment %}
-<script{{ csp_nonce_attr }}>
+<script>
 (function () {
   try {
     var saved = localStorage.getItem('vantage-theme');
@@ -45,7 +45,7 @@
 })();
 </script>
 
-<style{{ csp_nonce_attr }}>
+<style>
   :root {
     --bg: oklch(1 0 0);
     --fg: oklch(0.145 0.004 285);

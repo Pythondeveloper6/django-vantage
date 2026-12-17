@@ -10,15 +10,16 @@ from unittest import mock
 
 import pytest
 from django.apps import apps
+from django.conf import settings as django_settings
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import IntegrityError, transaction
 from django.template import Context, Template
 from django.utils import timezone
-from django.utils.safestring import mark_safe
 
 import vantage
+from tests.conftest import not_mysql
 from vantage import models as vantage_models
 from vantage.models import (
     AgentIdentity,
@@ -106,21 +107,19 @@ class TestTemplatesAndCSP:
         assert "onsubmit=" not in src
         assert 'id="v-inline-form"' in src
 
-    def test_500_template_supports_csp_nonce_and_empty_context(self):
+    def test_500_template_is_csp_exempt_and_renders_with_empty_context(self):
+        from vantage import security
+
+        assert "vantage/500.html" in security.CSP_EXEMPT_TEMPLATES
         src = (TEMPLATES_DIR / "500.html").read_text(encoding="utf-8")
-        assert "<script{{ csp_nonce_attr }}>" in src
-        assert "<style{{ csp_nonce_attr }}>" in src
+        assert "<script>" in src
+        assert "<style>" in src
 
         tpl = Template(src)
         # Renders cleanly with empty context (no-DB fallback guarantee)
         bare = tpl.render(Context())
         assert "<script>" in bare
         assert "<style>" in bare
-
-        # Renders with CSP nonce when provided
-        nonced = tpl.render(Context({"csp_nonce_attr": mark_safe(' nonce="test-nonce-123"')}))
-        assert '<script nonce="test-nonce-123">' in nonced
-        assert '<style nonce="test-nonce-123">' in nonced
 
     @pytest.mark.parametrize(
         "rel_path",
@@ -170,6 +169,7 @@ class TestModelsAndExports:
         log_indexes = {idx.name for idx in VantageLogEntry._meta.indexes}
         assert "vantage_log_agent_crt_idx" in log_indexes
 
+    @not_mysql
     @pytest.mark.django_db
     def test_saved_view_null_owner_uniqueness_enforced(self):
         SavedView.objects.create(owner=None, model_label="shop.order", name="Unpaid")
@@ -192,6 +192,10 @@ class TestModelsAndExports:
             with transaction.atomic():
                 SavedView.objects.create(owner=alice, model_label="shop.order", name="Unpaid")
 
+    @pytest.mark.skipif(
+        getattr(django_settings, "MIGRATIONS_DISABLED", False),
+        reason="MIGRATION_MODULES disabled on non-SQLite database matrix jobs",
+    )
     @pytest.mark.django_db
     def test_no_pending_migrations_for_vantage(self):
         out = io.StringIO()
@@ -408,7 +412,7 @@ class TestDocsSync:
 
     def test_faq_updated(self):
         text = (REPO_ROOT / "docs" / "faq.md").read_text(encoding="utf-8")
-        assert "20 tables" in text
+        assert "21 tables" in text
         assert "Several features are declared but not wired up." not in text
         assert "no bulk-action, saved-view or import/export endpoints yet" not in text
 

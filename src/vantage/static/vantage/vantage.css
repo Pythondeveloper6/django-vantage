@@ -1430,7 +1430,7 @@ textarea {
 .v-list-tab.is-active {
   background: var(--primary);
   border-color: var(--primary);
-  color: var(--primary-foreground, #fff);
+  color: var(--primary-foreground);
 }
 
 .v-list-tab-count {

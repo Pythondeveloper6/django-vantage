@@ -64,6 +64,9 @@ def test_project_urls_all_point_at_the_canonical_repository():
     urls = meta["project"]["urls"]
     assert urls, "pyproject.toml has no [project.urls]"
     for label, url in urls.items():
+        if label == "Sponsor":
+            assert url == "https://github.com/sponsors/Pythondeveloper6"
+            continue
         assert url.startswith((f"https://{CANONICAL}", f"https://{DOCS_SITE}")), f"{label} = {url}"
 
 

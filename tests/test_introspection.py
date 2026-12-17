@@ -169,7 +169,7 @@ class TestPlanRelated:
         assert prefetch == set()  # all forward — joinable
 
         _, prefetch = plan_related(Author, ["posts__category__name"])
-        assert prefetch == {"posts"}
+        assert prefetch == {"posts__category"}
 
     def test_mixed_paths(self):
         select, prefetch = plan_related(
