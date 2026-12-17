@@ -71,6 +71,8 @@ extra:
       link: https://github.com/Pythondeveloper6/django-vantage
     - icon: fontawesome/brands/python
       link: https://pypi.org/project/django-vantage/
+    - icon: fontawesome/solid/heart
+      link: https://github.com/sponsors/Pythondeveloper6
 
 markdown_extensions:
   - abbr
