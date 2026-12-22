@@ -2928,6 +2928,16 @@ a.v-file-chip:focus-visible {
 /* A conditional field (ModelPanel.show_when) hidden by its trigger. */
 .v-form-field[hidden] { display: none; }
 
+/* Row highlighting (ModelPanel.row_style): a tinted row and an edge, so it also reads
+   in forced-colours mode where tints are dropped. The tone is never the only signal. */
+.v-table tbody tr[data-tone] { border-inline-start: 3px solid transparent; }
+.v-table tbody tr[data-tone="danger"] { background: color-mix(in oklab, var(--destructive) 9%, transparent); border-inline-start-color: var(--destructive); }
+.v-table tbody tr[data-tone="warning"] { background: color-mix(in oklab, var(--warning) 12%, transparent); border-inline-start-color: var(--warning); }
+.v-table tbody tr[data-tone="success"] { background: color-mix(in oklab, var(--success) 9%, transparent); border-inline-start-color: var(--success); }
+.v-table tbody tr[data-tone="info"] { background: color-mix(in oklab, var(--primary) 8%, transparent); border-inline-start-color: var(--primary); }
+.v-table tbody tr[data-tone="muted"] { color: var(--muted-foreground); }
+.v-table tbody tr[data-tone]:hover { background: var(--muted); }
+
 /* === source: vantage-auth.css === */
 /* Sign-in chrome, error pages, and the shell's accessibility affordances.
  *

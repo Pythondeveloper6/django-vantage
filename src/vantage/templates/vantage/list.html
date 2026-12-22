@@ -289,7 +289,7 @@
               {% if groups %}{% for g in groups %}{% if g.at == forloop.parentloop.counter0 %}
                 <tr class="v-group-row"><td colspan="{{ columns|length|add:1 }}">{{ g.label }}</td></tr>
               {% endif %}{% endfor %}{% endif %}
-              <tr role="row" data-grid-row data-pk="{{ row.pk }}"{% if row.url %} data-url="{{ row.url }}"{% endif %}{% if showing_tree %} data-depth="{{ row.depth }}" style="--v-depth: {{ row.depth }}"{% endif %}{% inline_row_attrs inline row.obj %}
+              <tr role="row" data-grid-row data-pk="{{ row.pk }}"{% if row.tone %} data-tone="{{ row.tone }}"{% endif %}{% if row.url %} data-url="{{ row.url }}"{% endif %}{% if showing_tree %} data-depth="{{ row.depth }}" style="--v-depth: {{ row.depth }}"{% endif %}{% inline_row_attrs inline row.obj %}
                   aria-rowindex="{{ page.start_index|add:forloop.counter0 }}"
                   tabindex="{% if forloop.first %}0{% else %}-1{% endif %}">
                 {% if actions or "change" in allowed %}

@@ -1389,6 +1389,7 @@ defaults are skipped.
 | `vantage.E092` | `history = True` while `VANTAGE["AUDIT_LOG"]` is off |
 | `vantage.E093` | `list_tabs` is not a sequence of `(label, Q \| None)`, `(key, label, Q \| None)` or `ListTab` entries |
 | `vantage.E098` | `show_when` is not a dict of `{field: {other_field: value}}` rules, names something that is not a field, or makes a field depend on itself |
+| `vantage.E099` | `row_style` is not a list of `(Q, tone)` pairs with a tone from `danger`, `warning`, `success`, `info`, `muted`, or a rule tests a sensitive field |
 | `vantage.E090` | `sensitive_fields` is not a list, or names something that is not a field or attribute |
 | `vantage.W090` | `list_search`/`search_fields`, `list_filter` or `ordering` explicitly names a [sensitive field](sensitive-fields.md); it is dropped at request time |
 | `vantage.E105` | `requires_approval` is not a list of field names |
@@ -2345,6 +2346,26 @@ where `level` is one of `success`, `info`, `warning`, `error`.
 A ready-made bulk delete ships as `"delete_selected"` — add it to `actions` to get the
 same trash-or-destroy behaviour as the record page's Delete button, with
 [Undo](undo.md).
+
+### Highlighting rows
+
+Make the rows that need attention stand out:
+
+```python
+@register(Order)
+class OrderPanel(ModelPanel):
+    row_style = [
+        (Q(status="overdue"), "danger"),
+        (Q(total__gte=1000), "success"),
+    ]
+```
+
+The first rule that matches a row sets its tone (`danger`, `warning`, `success`, `info`
+or `muted`). It costs one small query per rule, over the current page's rows only, so it
+does not touch counts, exports or the list query itself. Colour is never the only
+signal: the row also gets an edge in forced-colours mode, but put the meaning in a column
+too. A rule that tests a [sensitive field](sensitive-fields.md) is an error
+(`vantage.E099`), because a row's colour would reveal what the mask hides.
 
 ### Actions that ask for input
 

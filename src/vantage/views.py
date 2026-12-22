@@ -585,8 +585,16 @@ class ListView(PanelView):
 
     def _rows(self, panel, objects, columns, link, request) -> list[dict]:
         """Rows for the page, indented when rendering a hierarchy."""
+        db = getattr(objects, "db", None)
+        objects = list(objects)
+        tones = self.row_tones(panel, objects, db)
+
+        def with_tone(row: dict) -> dict:
+            row["tone"] = tones.get(row["pk"])
+            return row
+
         if not self.showing_tree(request):
-            return [self._row(panel, obj, columns, link) for obj in objects]
+            return [with_tone(self._row(panel, obj, columns, link)) for obj in objects]
 
         pattern = panel.get_patterns().tree
         objects = list(objects)
@@ -600,7 +608,7 @@ class ListView(PanelView):
             objects = self._arrange(pattern, objects)
 
         depths = self._depths(pattern, objects)
-        built = [self._row(panel, obj, columns, link) for obj in objects]
+        built = [with_tone(self._row(panel, obj, columns, link)) for obj in objects]
         for row, obj in zip(built, objects, strict=True):
             row["depth"] = depths.get(obj.pk, 0)
         return built
@@ -724,6 +732,26 @@ class ListView(PanelView):
         else:
             shown = [i for i, name in enumerate(columns) if i == 0 or name in chosen]
         return {i: str(headers[i]["label"]) for i in shown}
+
+    @staticmethod
+    def row_tones(panel, objects, db=None) -> dict:
+        """``{pk: tone}`` for the rows of one page, from ``panel.row_style``.
+
+        One small query per rule, over this page's primary keys only, rather than an
+        annotation on the list queryset: that would ride along into every count, export
+        and ``GROUP BY`` the same queryset feeds. The first matching rule wins.
+        """
+        rules = [(q, tone) for q, tone in (panel.row_style or ()) if tone]
+        pks = [obj.pk for obj in objects]
+        if not rules or not pks:
+            return {}
+        manager = panel.model._base_manager.using(db)
+        tones: dict = {}
+        for q, tone in rules:
+            matched = manager.filter(pk__in=[p for p in pks if p not in tones]).filter(q)
+            for pk in matched.order_by().values_list("pk", flat=True):
+                tones.setdefault(pk, tone)
+        return tones
 
     @staticmethod
     def _row(panel, obj, columns: list[str], link: str) -> dict:

@@ -69,6 +69,9 @@ class ModelPanel:
     list_search: list[str] | None = None
     #: Quick-filter pills: ``(label, Q | None)``, ``(key, label, Q | None)`` or ``ListTab``.
     list_tabs: Sequence[tuple] = ()
+    #: Row highlighting: ``[(Q(status="overdue"), "danger")]``. The first rule whose ``Q``
+    #: matches a row sets its tone: danger, warning, success, info or muted.
+    row_style: Sequence[tuple] = ()
     list_editable: list[str] | None = None
     list_per_page: int | None = None
     list_select_related: list[str] | None = None

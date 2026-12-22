@@ -42,6 +42,17 @@ def _custom_filter_class(entry):
     return None
 
 
+def _q_fields(q) -> set[str]:
+    """The first path segment of every lookup inside a ``Q``."""
+    names: set[str] = set()
+    for child in q.children:
+        if isinstance(child, tuple):
+            names.add(str(child[0]).split("__")[0])
+        elif hasattr(child, "children"):
+            names |= _q_fields(child)
+    return names
+
+
 class ModelPanelChecks:
     """Validates the declarative attributes of one panel."""
 
@@ -52,6 +63,7 @@ class ModelPanelChecks:
             *self._check_custom_filters(panel),
             *self._check_list_tabs(panel),
             *self._check_show_when(panel),
+            *self._check_row_style(panel),
             *self._check_path_attr(panel, "list_search", "vantage.E012"),
             *self._check_ordering(panel),
             *self._check_list_link(panel),
@@ -155,6 +167,49 @@ class ModelPanelChecks:
             elif not label:
                 errors.append(self._tab_error(panel, f"'list_tabs' entry {entry!r} has no label."))
         return errors
+
+    def _check_row_style(self, panel: ModelPanel) -> list[Error]:
+        """Each rule is ``(Q, tone)``, and a Q must not look inside a sensitive field."""
+        from django.db.models import Q
+
+        tones = {"danger", "warning", "success", "info", "muted"}
+        declared = getattr(panel, "row_style", None) or ()
+        if isinstance(declared, str) or not isinstance(declared, list | tuple):
+            return [self._row_style_error(panel, "'row_style' must be a list of (Q, tone).")]
+        sensitive = panel.get_sensitive_fields()
+        errors = []
+        for entry in declared:
+            if not (isinstance(entry, tuple | list) and len(entry) == 2):
+                errors.append(
+                    self._row_style_error(panel, f"'row_style' entry {entry!r} is malformed.")
+                )
+                continue
+            q, tone = entry
+            if not isinstance(q, Q) or tone not in tones:
+                errors.append(
+                    self._row_style_error(
+                        panel,
+                        f"'row_style' entry {entry!r} needs a Q and one of {sorted(tones)}.",
+                    )
+                )
+            elif leaked := sorted(_q_fields(q) & set(sensitive)):
+                errors.append(
+                    self._row_style_error(
+                        panel,
+                        f"'row_style' tests sensitive field(s) {leaked}; a row colour would "
+                        "reveal what the mask hides.",
+                    )
+                )
+        return errors
+
+    @staticmethod
+    def _row_style_error(panel: ModelPanel, message: str) -> Error:
+        return Error(
+            message,
+            hint='Use [(Q(status="overdue"), "danger")].',
+            obj=type(panel),
+            id="vantage.E099",
+        )
 
     def _check_show_when(self, panel: ModelPanel) -> list[Error]:
         """Every field named in ``show_when`` must be a real field, and not its own trigger."""

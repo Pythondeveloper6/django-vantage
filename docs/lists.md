@@ -555,6 +555,26 @@ A ready-made bulk delete ships as `"delete_selected"` — add it to `actions` to
 same trash-or-destroy behaviour as the record page's Delete button, with
 [Undo](undo.md).
 
+### Highlighting rows
+
+Make the rows that need attention stand out:
+
+```python
+@register(Order)
+class OrderPanel(ModelPanel):
+    row_style = [
+        (Q(status="overdue"), "danger"),
+        (Q(total__gte=1000), "success"),
+    ]
+```
+
+The first rule that matches a row sets its tone (`danger`, `warning`, `success`, `info`
+or `muted`). It costs one small query per rule, over the current page's rows only, so it
+does not touch counts, exports or the list query itself. Colour is never the only
+signal: the row also gets an edge in forced-colours mode, but put the meaning in a column
+too. A rule that tests a [sensitive field](sensitive-fields.md) is an error
+(`vantage.E099`), because a row's colour would reveal what the mask hides.
+
 ### Actions that ask for input
 
 Most real actions need a parameter: a refund reason, the agent to reassign to, a

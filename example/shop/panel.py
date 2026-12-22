@@ -59,6 +59,9 @@ class OrderPanel(ModelPanel):
         Chart.breakdown("By status", group_by="status", value=Count("id"), kind="donut"),
     ]
 
+    #: Rows that went wrong stand out in the list.
+    row_style = [(Q(status="refunded"), "danger"), (Q(status="pending"), "warning")]
+
     #: The note is only worth asking for on an order that did not go through.
     show_when = {"note": {"status": ["refunded", "cancelled"]}}
 
