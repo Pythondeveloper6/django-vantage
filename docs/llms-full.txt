@@ -11660,6 +11660,8 @@ VANTAGE = {
 | `approval.approved`, `approval.rejected`, `approval.withdrawn` | The request was decided |
 | `webhook.failed` | A [webhook](webhooks.md) delivery ran out of retries (test sends excluded) |
 | `job.failed` | A [background job](deployment.md#large-bulk-actions-become-background-jobs) failed |
+| `note.created` | Someone added an internal note (`RECORD_NOTES`) to a record. Names the record and the author, never the note's text |
+| `import.completed`, `import.failed` | A CSV import finished, with its counts (`created`, `updated`, `failed`…). `import.failed` when at least one row failed |
 
 Channel keys: `type` (`slack`, `teams`, `email`), `events` (a non-empty list), `url`
 (chat; an `https://` incoming-webhook URL — Teams accepts a Workflows or connector URL

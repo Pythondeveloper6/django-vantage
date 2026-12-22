@@ -77,11 +77,38 @@ def add_note(request, panel, obj, body: str) -> RecordNote:
 
     user = getattr(request, "user", None)
     author = user if user is not None and getattr(user, "is_authenticated", False) else None
-    return RecordNote.objects.create(
+    note = RecordNote.objects.create(
         model_label=panel.model._meta.label_lower,
         object_id=str(obj.pk),
         author=author,
         body=text,
+    )
+    _announce(request, panel, obj, author)
+    return note
+
+
+def _announce(request, panel, obj, author) -> None:
+    """Tell the channels that asked. The note's text is never sent: a chat room may hold
+    people who cannot open the record."""
+    from django.urls import NoReverseMatch, reverse
+
+    from vantage.notifications import notify
+    from vantage.sensitive import safe_str
+
+    link = None
+    try:
+        opts = panel.model._meta
+        path = reverse(f"vantage:{opts.app_label}-{opts.model_name}-detail", args=[obj.pk])
+        link = request.build_absolute_uri(path) if request is not None else path
+    except (NoReverseMatch, AttributeError):
+        pass
+    who = author.get_username() if author is not None else _("Someone")
+    notify(
+        "note.created",
+        title=f"{_('New internal note')}: {panel.get_label()} {safe_str(obj)}",
+        lines=[str(_("%(who)s added a note.") % {"who": who})],
+        link=link,
+        model=panel.model,
     )
 
 

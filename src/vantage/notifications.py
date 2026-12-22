@@ -21,7 +21,7 @@ wrong. ``VANTAGE["NOTIFICATIONS"]`` names channels and the events each one wants
 
 Events: ``approval.requested``, ``approval.approved``, ``approval.rejected``,
 ``approval.withdrawn``, ``webhook.failed`` (a delivery out of retries) and
-``job.failed``.
+``job.failed``, ``note.created``, ``import.completed`` and ``import.failed``.
 
 What a message carries is deliberately thin: the event, the model, the record's safe
 label, the *names* of the fields involved and a link. Never a value — a Slack channel is
@@ -55,6 +55,9 @@ EVENTS = frozenset(
         "approval.withdrawn",
         "webhook.failed",
         "job.failed",
+        "note.created",
+        "import.completed",
+        "import.failed",
     }
 )
 TYPES = frozenset({"slack", "teams", "email"})

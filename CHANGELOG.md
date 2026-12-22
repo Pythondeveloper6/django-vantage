@@ -13,6 +13,7 @@ word *breaking*, so the log is useful either way.
 
 ### Added
 
+- **More notification events**: `note.created`, `import.completed` and `import.failed` for Slack, Teams and email channels (counts and record labels only, never note text or row contents).
 - **Network allowlist (`VANTAGE["ALLOWED_IPS"]`)** in `PanelSecurityMiddleware`: only listed addresses or CIDR networks reach the panel, the API or MCP; fails closed when the client address cannot be read.
 - **Sign out everywhere**: the opt-in `"revoke_sessions"` action (on the user model's panel) and `manage.py vantage_revoke_sessions <username>` end every live session of an account, for offboarding or an incident.
 - **Conditional form fields (`ModelPanel.show_when`)**: show a field only while others hold given values (`{"refund_reason": {"status": "refunded"}}`); hidden fields are not required, on the client or the server (`vantage.E098` check).

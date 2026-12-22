@@ -1379,7 +1379,31 @@ def commit(
                 runner.row(number, row, result)
         # After the chunk commits, never inside it — the audit rule in vantage.audit.
         runner.announce()
+    _announce(panel, request, result)
     return result
+
+
+def _announce(panel, request, result) -> None:
+    """Tell the channels that asked how the import went: counts, never row contents."""
+    from django.urls import NoReverseMatch, reverse
+
+    from vantage.notifications import notify
+
+    link = None
+    try:
+        path = reverse(panel.list_url_name)
+        link = request.build_absolute_uri(path) if request is not None else path
+    except (NoReverseMatch, AttributeError):
+        pass
+    failed = bool(result.failed)
+    notify(
+        "import.failed" if failed else "import.completed",
+        title=f"{_('Import finished with errors') if failed else _('Import finished')}: "
+        f"{panel.get_label_plural()}",
+        lines=[result.summary()],
+        link=link,
+        model=panel.model,
+    )
 
 
 # ── the error report ────────────────────────────────────────────────────────
