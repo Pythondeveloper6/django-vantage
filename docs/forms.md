@@ -389,7 +389,7 @@ class OrderPanel(ModelPanel):
 
 A rule maps a field to the fields that must match, all at once. A list means "any of".
 The browser shows and hides the field as the trigger changes.
-The server agrees with it: The server agrees with it: while a field's rule is not met it is
+The server agrees with it: while a field's rule is not met it is
 not required, so a hidden `refund_reason` never blocks saving. Hiding does not clear: a
 value that was already stored, or typed before the trigger changed, is still submitted
 and saved. `manage.py check` reports fields that do not exist (`vantage.E098`).
