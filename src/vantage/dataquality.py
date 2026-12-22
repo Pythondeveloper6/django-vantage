@@ -723,7 +723,9 @@ def panel_opt_out(panel) -> tuple[bool, set[str]]:
 
 def scoped_queryset(panel, request, permissions):
     """The rows this user may audit: the list page's queryset, minus its sorting."""
-    qs = permissions.filter_queryset(request, panel.get_queryset(request), "view")
+    from vantage.readdb import routed
+
+    qs = routed(permissions.filter_queryset(request, panel.get_queryset(request), "view"), request)
     patterns = panel.get_patterns()
     if patterns.soft_delete and not patterns.soft_delete.manager_hides_trashed:
         qs = qs.filter(patterns.soft_delete.live)

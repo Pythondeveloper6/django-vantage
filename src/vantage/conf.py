@@ -223,6 +223,9 @@ DEFAULTS: dict[str, Any] = {
     "IMPORT_STORAGE": None,
     # Record-level internal notes shown on record detail pages.
     "RECORD_NOTES": True,
+    # A ``DATABASES`` alias that read-only pages (lists, stats, exports, search, data
+    # quality, dashboards, scheduled reports) are served from. None uses the primary.
+    "READ_DATABASE": None,
     # Most rows an Excel or PDF export may carry. Both are built completely before the
     # first byte is sent, so a huge table would hold a worker and temp disk; over the
     # cap the export is refused (HTTP 413) rather than truncated. CSV, TSV and JSON
@@ -461,6 +464,12 @@ class VantageSettings:
             raise ImproperlyConfigured(
                 f"VANTAGE['USE_BUNDLES'] must be True or False; got {user['USE_BUNDLES']!r}."
             )
+        read_db = user.get("READ_DATABASE")
+        if read_db is not None:
+            if not isinstance(read_db, str) or read_db not in django_settings.DATABASES:
+                raise ImproperlyConfigured(
+                    f"VANTAGE['READ_DATABASE'] must name an alias in DATABASES; got {read_db!r}."
+                )
         problem = two_factor_problem(user)
         if problem:
             raise ImproperlyConfigured(problem)

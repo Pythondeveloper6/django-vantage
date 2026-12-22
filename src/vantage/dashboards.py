@@ -338,7 +338,9 @@ class QuerysetWidget(Widget):
         # A number computed over rows the user cannot list is a leak, so the same
         # row-scoping the list page applies is applied here. The base implementation is
         # a no-op, so this costs nothing until a project overrides it.
-        return get_permissions().filter_queryset(request, queryset, "view")
+        from vantage.readdb import routed
+
+        return routed(get_permissions().filter_queryset(request, queryset, "view"), request)
 
 
 class StatCard(QuerysetWidget):

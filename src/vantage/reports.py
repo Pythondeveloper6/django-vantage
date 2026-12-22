@@ -485,6 +485,8 @@ def _execute(sub: ReportSubscription, trigger: str = "schedule") -> Outcome:
         )
 
     request = JobRequest(user=user, query=hydrated.query)
+    # A report only reads, so unlike a bulk-action job it may use the replica.
+    request.vantage_read_only = True
     try:
         tenancy_restore(request, sub.tenant or None)
     except Exception as exc:

@@ -210,6 +210,7 @@ PROVISIONAL_SETTINGS: frozenset[str] = frozenset(
         "AGENT_ALLOWED_ORIGINS",
         "IMPORT_STORAGE",
         "RECORD_NOTES",
+        "READ_DATABASE",
         "USE_BUNDLES",
     }
 )

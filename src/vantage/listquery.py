@@ -129,6 +129,10 @@ def build(panel, request, permissions, *, allow_tree: bool = True) -> ListQuery:
         # self-FK is arranged in Python once the page is fetched.
         queryset = queryset.order_by(*patterns.tree.ordering)
 
+    from vantage.readdb import routed
+
+    queryset, base = routed(queryset, request), routed(base, request)
+    tab_base = routed(tab_base, request) if tab_base is not None else None
     result = ListQuery(queryset, base, filters, query, sort)
     result.tab, result.tab_base_queryset = tab, tab_base
     return result

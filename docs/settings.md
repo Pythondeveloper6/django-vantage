@@ -203,6 +203,7 @@ strictness, so an item that cannot be shown is omitted.
 | `UPLOAD_ACTIVE_SUFFIXES` | `()` | — | Active-content extensions (`.svg`, `.html`, `.xml`, `.js`…) a plain `FileField` may accept, e.g. `[".svg"]`. Empty refuses them all; an accepted file is still scanned for script — see [Security](security.md#active-content-uploads) |
 | `IMPORT_MAX_BYTES` | `5242880` (5 MiB) | — | Largest file the CSV importer will read |
 | `IMPORT_MAX_ROWS` | `5000` | — | Most rows the CSV importer will read |
+| `READ_DATABASE` | `None` | — | A `DATABASES` alias that lists, stats, charts, exports, search, data quality, dashboards and scheduled reports read from. Forms, record pages, actions and imports stay on the primary; see [Deployment](deployment.md#read-replica) |
 | `IMPORT_STORAGE` | `None` | — | Django `STORAGES` alias for stashing CSV import uploads and error reports across processes (e.g. `"default"`). `None` uses a private local temp directory |
 | `RECORD_NOTES` | `True` | — | Show the internal record-notes panel on record detail pages |
 | `USE_BUNDLES` | `False` | — | Serve prebuilt `vantage-core.css` and `vantage-core.js` bundles instead of separate core static files |
@@ -434,7 +435,7 @@ RICHTEXT_EDITOR  RICHTEXT_EXTRA_TAGS  RICHTEXT_EXTRA_ATTRIBUTES  RICHTEXT_URL_SC
 LOGIN_THROTTLE  LOGIN_THROTTLE_LIMIT  LOGIN_THROTTLE_WINDOW
 LOGIN_THROTTLE_CACHE  LOGIN_THROTTLE_IP_HEADER
 RATE_LIMIT  RATE_LIMIT_CACHE  RATE_LIMITS  UPLOAD_MAX_BYTES  UPLOAD_ACTIVE_SUFFIXES
-IMPORT_MAX_BYTES  IMPORT_MAX_ROWS  IMPORT_STORAGE  EXPORT_BINARY_MAX_ROWS
+IMPORT_MAX_BYTES  IMPORT_MAX_ROWS  IMPORT_STORAGE  READ_DATABASE  EXPORT_BINARY_MAX_ROWS
 RECORD_NOTES  USE_BUNDLES
 
 PASSWORD_RESET  PASSWORD_RESET_TIMEOUT_MINUTES  PASSWORD_RESET_BASE_URL

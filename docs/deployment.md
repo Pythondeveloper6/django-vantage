@@ -79,6 +79,25 @@ Three things to know:
 403
 ```
 
+## Read replica
+
+An ops user running a heavy filter or export should not be able to slow the primary.
+Point Vantage at a replica alias from `DATABASES`:
+
+```python
+VANTAGE = {"READ_DATABASE": "replica"}
+```
+
+Served from the replica: list pages, their stats and charts, exports, global search,
+data-quality audits, dashboard cards and scheduled reports. Never routed: forms, record
+and history pages, bulk actions (including background jobs), imports and anything that
+writes, so a record read right after a save is never stale. A request is routed only if
+it is a `GET` or `HEAD`, and a queryset that already names a database is left alone.
+
+Replica lag is real: a list opened a moment after a save can still show the old row.
+That is the trade, and why detail pages stay on the primary. An alias missing from
+`DATABASES` fails at startup.
+
 ## Static files
 
 Vantage ships its CSS and JavaScript prebuilt under `vantage/static/vantage/`. There is
