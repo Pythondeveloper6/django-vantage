@@ -11,6 +11,10 @@ word *breaking*, so the log is useful either way.
 
 ## [Unreleased]
 
+### Added
+
+- **Parameterized actions (`@action(..., form=MyForm)`)**: bulk and row actions can ask for input. The form renders in the confirmation step, is validated server-side (also over the JSON API and MCP via `params`, and again inside background jobs) and reaches the action as `params`.
+
 ## [0.3.0b2] — 2026-12-17
 
 ### Added

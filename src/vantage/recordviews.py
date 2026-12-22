@@ -45,7 +45,7 @@ from django.utils.translation import gettext_lazy as _
 from django.views.decorators.csrf import csrf_protect
 
 from vantage import listprefs, notes, records
-from vantage.actions import Selection
+from vantage.actions import Selection, params_from_post
 from vantage.formviews import PanelFormView, _control_class, get_by_pk_or_404, get_record
 from vantage.models import RecordNote
 from vantage.sensitive import safe_str
@@ -226,7 +226,15 @@ class RowActionView(ListView):
         chosen = self.chosen_action(request)
         obj = self.get_object(request, chosen)
 
-        if chosen.needs_confirmation() and request.POST.get("confirmed") != "1":
+        confirmed = request.POST.get("confirmed") == "1"
+        params = form = None
+        if chosen.form is not None:
+            form = chosen.make_form(params_from_post(request.POST) if confirmed else None)
+            if confirmed and form.is_valid():
+                params = form.cleaned_data
+            else:
+                confirmed = False
+        if (chosen.needs_confirmation() or form is not None) and not confirmed:
             return self.render_to_response(
                 self.get_context_data(
                     confirming=chosen,
@@ -235,6 +243,7 @@ class RowActionView(ListView):
                     confirm_text=chosen.confirmation_text(1),
                     confirm_selection=None,
                     confirm_object=obj,
+                    confirm_form=form,
                 )
             )
 
@@ -242,7 +251,7 @@ class RowActionView(ListView):
 
         queryset = self.scoped_queryset(request).filter(pk=obj.pk)
         undo.arm(request, self.panel)
-        result = chosen.run(self.panel, request, queryset)
+        result = chosen.run(self.panel, request, queryset, params)
         audit.log_action(request, self.panel.model, chosen, 1)
         offered = undo.offer(request, self.panel, result.undo)
         getattr(messages, result.level, messages.info)(

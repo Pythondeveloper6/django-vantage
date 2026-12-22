@@ -27,7 +27,7 @@ from django.views.decorators.csrf import csrf_protect
 from django.views.generic import TemplateView
 
 from vantage import listprefs, listquery
-from vantage.actions import Selection, resolve_actions
+from vantage.actions import Selection, params_from_post, resolve_actions
 from vantage.breakglass import banner as elevation_banner
 from vantage.conf import vantage_settings
 from vantage.export import FORMATS, stream_export
@@ -252,7 +252,19 @@ class ListView(PanelView):
             )
             return redirect(request.get_full_path())
 
-        if chosen.needs_confirmation() and request.POST.get("confirmed") != "1":
+        confirmed = request.POST.get("confirmed") == "1"
+        params = form = None
+        raw_params = params_from_post(request.POST) if chosen.form is not None else None
+        if chosen.form is not None:
+            # Validated here on every submit, never trusted from a previous step: the
+            # confirmation card is only a convenience for filling the form in.
+            form = chosen.make_form(raw_params if confirmed else None)
+            if confirmed and form.is_valid():
+                params = form.cleaned_data
+                confirmed = True
+            else:
+                confirmed = False
+        if (chosen.needs_confirmation() or form is not None) and not confirmed:
             return self.render_to_response(
                 self.get_context_data(
                     confirming=chosen,
@@ -260,6 +272,7 @@ class ListView(PanelView):
                     confirm_scope=selection.describe(count),
                     confirm_text=chosen.confirmation_text(count),
                     confirm_selection=selection,
+                    confirm_form=form,
                 )
             )
 
@@ -274,6 +287,7 @@ class ListView(PanelView):
                 action=chosen,
                 selection=selection,
                 count=count,
+                params=raw_params,
             )
             if job.is_terminal:
                 # No worker, so it ran here. Say what happened rather than promising
@@ -300,7 +314,7 @@ class ListView(PanelView):
         # Armed only here, on the in-request path: a job has no toast to put a button
         # in, and building a snapshot nobody can redeem is pure cost.
         undo.arm(request, self.panel)
-        result = chosen.run(self.panel, request, queryset)
+        result = chosen.run(self.panel, request, queryset, params)
         audit.log_action(request, self.panel.model, chosen, count)
         offered = undo.offer(request, self.panel, result.undo)
         # Report the scope that was actually resolved. Django's own admin once let

@@ -103,7 +103,7 @@
       <h2 class="v-card-title">{{ confirming.label }}?</h2>
     </div>
     <div class="v-card-body">
-      <p>{{ confirm_text }}</p>
+      {% if confirm_text %}<p>{{ confirm_text }}</p>{% endif %}
       <p class="v-muted">{% blocktranslate %}This will apply to {{ confirm_scope }}.{% endblocktranslate %}</p>
       <form method="post" class="v-confirm-actions">
         {% csrf_token %}
@@ -116,6 +116,7 @@
         {% for pk in confirm_selection.excluded %}
           <input type="hidden" name="excluded" value="{{ pk }}">
         {% endfor %}
+        {% if confirm_form %}<div class="v-confirm-fields">{{ confirm_form.as_div }}</div>{% endif %}
         <a class="v-btn v-btn-ghost" href="{{ request.get_full_path }}">{% translate "Cancel" %}</a>
         <button class="v-btn {% if confirming.destructive %}v-btn-destructive{% else %}v-btn-primary{% endif %}">
           {% blocktranslate with label=confirming.label count counter=confirm_count %}{{ label }} {{ counter }} record{% plural %}{{ label }} {{ counter }} records{% endblocktranslate %}

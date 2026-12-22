@@ -14,10 +14,20 @@ were placed, products a gallery from their ``image``, customers a map from their
 latitude/longitude pair — and each panel below changes one thing about that, in one line.
 """
 
+from django import forms
 from django.db.models import Avg, Count, Q, Sum
 
 from shop.models import Order, Product, Review
 from vantage import Chart, ModelPanel, Stat, action, register
+
+
+class RefundForm(forms.Form):
+    """Asked for before the action runs: the operator fills it in, Vantage validates it."""
+
+    reason = forms.ChoiceField(
+        choices=[("damaged", "Arrived damaged"), ("late", "Arrived late"), ("other", "Other")]
+    )
+    comment = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 2}))
 
 
 @register(Order)
@@ -51,6 +61,15 @@ class OrderPanel(ModelPanel):
 
     #: The board and the calendar are inferred; this only chooses what a card shows.
     card_fields = ["customer", "total", "shipping_city"]
+
+    @action("Refund", icon="rotate-ccw", form=RefundForm, undo_fields=["status", "note"])
+    def refund(self, request, queryset, params):
+        """Select orders, click Refund, fill in the form: ``params`` is its cleaned data."""
+        note = params["reason"] + (f": {params['comment']}" if params["comment"] else "")
+        for order in queryset:
+            order.status, order.note = Order.Status.REFUNDED, note
+            order.save(update_fields=["status", "note"])
+        return f"Refunded {queryset.count()} orders ({params['reason']})."
 
 
 @register(Product)

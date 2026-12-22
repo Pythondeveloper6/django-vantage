@@ -38,6 +38,7 @@ from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext, ngettext_lazy
 
 __all__ = [
+    "PARAMS_PREFIX",
     "Action",
     "ActionResult",
     "Selection",
@@ -45,6 +46,33 @@ __all__ = [
     "delete_selected",
     "resolve_actions",
 ]
+
+
+#: Form fields of a parameterized action travel under this prefix, so they cannot
+#: collide with the selection's own ``action``, ``selected`` or ``confirmed`` fields.
+PARAMS_PREFIX = "params"
+
+
+def params_from_post(post) -> dict[str, list[str]]:
+    """The parameter fields of a POST, as plain lists, so a background job can store them."""
+    return {k: post.getlist(k) for k in post if k.startswith(PARAMS_PREFIX + "-")}
+
+
+def params_from_json(values: Any) -> dict[str, list[str]]:
+    """The same shape from a JSON object: ``{"reason": "x"}`` becomes ``params-reason``.
+
+    ``true`` becomes ``"on"`` and ``false``/``null`` are left out, which is how a
+    browser submits a checkbox, so the one form class validates both transports.
+    """
+    raw: dict[str, list[str]] = {}
+    if not isinstance(values, dict):
+        return raw
+    for key, value in values.items():
+        if value is None or value is False:
+            continue
+        items = value if isinstance(value, list) else [value]
+        raw[f"{PARAMS_PREFIX}-{key}"] = ["on" if i is True else str(i) for i in items]
+    return raw
 
 
 @dataclass(frozen=True)
@@ -98,6 +126,43 @@ class Action:
     #: callable ``(panel, request, state)``, called with the action's ``undo_state``
     #: inside a transaction. Raise :class:`vantage.undo.UndoConflict` to refuse.
     undo: Callable | str | None = None
+    #: A Django ``Form`` class whose fields the operator fills in before the action runs.
+    #: The validated ``cleaned_data`` reaches the action as ``params=…``. File fields are
+    #: not supported: the values are stored with a background job as plain text.
+    form: type | None = None
+
+    def make_form(self, raw: dict[str, list[str]] | None = None):
+        """The action's form, unbound when ``raw`` is None, else bound to those fields."""
+        if self.form is None:
+            return None
+        if raw is None:
+            return self.form(prefix=PARAMS_PREFIX)
+        from django.http import QueryDict
+
+        data = QueryDict(mutable=True)
+        for key, values in raw.items():
+            data.setlist(key, values)
+        return self.form(data, prefix=PARAMS_PREFIX)
+
+    def form_fields(self) -> list[dict[str, Any]]:
+        """The parameters, for the JSON API and ``describe``."""
+        if self.form is None:
+            return []
+        return [
+            {
+                "name": name,
+                "label": str(f.label or name),
+                "required": f.required,
+                "type": type(f).__name__,
+            }
+            for name, f in self.form().fields.items()
+        ]
+
+    def call(self, panel, request, queryset, params=None):
+        """Invoke the action body; ``params`` is passed only to an action with a form."""
+        if self.form is None:
+            return self.func(panel, request, queryset)
+        return self.func(panel, request, queryset, params=params)
 
     @property
     def deletes_records(self) -> bool:
@@ -116,13 +181,16 @@ class Action:
     def confirmation_text(self, count: int) -> str:
         if self.confirm:
             return self.confirm.format(count=count)
+        if not self.destructive:
+            # A form-only action asks for its parameters; it has nothing to warn about.
+            return ""
         return ngettext_lazy(
             "%(label)s will be applied to %(count)d record. This cannot be undone.",
             "%(label)s will be applied to %(count)d records. This cannot be undone.",
             "count",
         ) % {"label": self.label, "count": count}
 
-    def run(self, panel, request, queryset) -> ActionResult:
+    def run(self, panel, request, queryset, params=None) -> ActionResult:
         from vantage import undo
 
         capture = None
@@ -133,13 +201,13 @@ class Action:
         if self.undo_fields and undo.armed(request):
             capture = undo.FieldCapture(panel.model, self.undo_fields, strategy=self.bulk_strategy)
         if capture is None or not capture.active:
-            result = self._normalise(self.func(panel, request, queryset))
+            result = self._normalise(self.call(panel, request, queryset, params))
         else:
             # One transaction, so the rows recorded, the rows the action wrote and the
             # values read back afterwards are the same rows in the same state.
             with transaction.atomic(using=capture.db):
                 pinned = capture.lock(queryset)
-                result = self._normalise(self.func(panel, request, pinned))
+                result = self._normalise(self.call(panel, request, pinned, params))
                 capture.read_after()
             if result.undo is None and result.level != "error":
                 result = replace(
@@ -183,6 +251,7 @@ def action(
     keywords: list[str] | None = None,
     undo_fields: list[str] | None = None,
     undo: Callable | str | None = None,
+    form: type | None = None,
 ):
     """Mark a panel method as an action.
 
@@ -193,6 +262,11 @@ def action(
     for the common update-style action, or ``undo="undo_mark_paid"`` naming a panel
     method that receives the run's ``ActionResult.undo_state``. Nothing is inferred —
     an action is arbitrary code, and guessing its inverse is how undo loses data.
+
+    ``form=RefundForm`` asks the operator for parameters first: the form renders in the
+    confirmation step, is validated on the server, and the method receives
+    ``def refund(self, request, queryset, params)`` with ``params`` set to its
+    ``cleaned_data``.
     """
 
     def wrap(func: Callable) -> Callable:
@@ -207,6 +281,7 @@ def action(
             "keywords": keywords or [],
             "undo_fields": list(undo_fields) if undo_fields else None,
             "undo": undo,
+            "form": form,
         }
         return func
 
@@ -357,6 +432,7 @@ def _build(panel, entry: Any) -> Action | None:
             "keywords": [],
             "undo_fields": None,
             "undo": None,
+            "form": None,
         }
     return Action(func=func, name=getattr(func, "__name__", str(entry)), **meta)
 

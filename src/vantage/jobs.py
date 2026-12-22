@@ -190,7 +190,9 @@ def should_enqueue(action, count: int) -> bool:
 # ── serialising the selection ───────────────────────────────────────────────
 
 
-def selection_payload(selection: Selection, request, *, count: int | None = None) -> dict:
+def selection_payload(
+    selection: Selection, request, *, count: int | None = None, params: dict | None = None
+) -> dict:
     """The selection, plus the predicate it is relative to, as stored JSON.
 
     :class:`~vantage.actions.Selection` is only half of the scope. ``select_all`` means
@@ -222,6 +224,8 @@ def selection_payload(selection: Selection, request, *, count: int | None = None
         # entry must name the person who pressed the button, exactly as an inline run
         # does. Otherwise a deferred bulk action is a way to act without a trace.
         "impersonator": _impersonator_pk(request),
+        # A parameterized action's raw form fields, validated again by the worker.
+        "params": params,
     }
 
 
@@ -425,7 +429,9 @@ def _submit_deferred(job_id: int, backend: str) -> None:
 # ── enqueueing ──────────────────────────────────────────────────────────────
 
 
-def enqueue(*, request, panel, action, selection: Selection, count: int) -> VantageJob:
+def enqueue(
+    *, request, panel, action, selection: Selection, count: int, params: dict | None = None
+) -> VantageJob:
     """Write the job row and hand it to whichever backend exists.
 
     ``count`` is what the user was shown at selection time. It is stored for the
@@ -444,7 +450,7 @@ def enqueue(*, request, panel, action, selection: Selection, count: int) -> Vant
         resource_key=resource_key(panel),
         action_name=action.name,
         action_label=action.label or action.name,
-        selection=selection_payload(selection, request, count=count),
+        selection=selection_payload(selection, request, count=count, params=params),
         status=VantageJob.Status.PENDING,
         total=count,
         backend=backend.name,
@@ -584,6 +590,14 @@ def _summary(job: VantageJob, status: str) -> str:
 def _execute(job: VantageJob) -> None:
     panel, action, request = _rehydrate(job)
     queryset = _resolve_queryset(panel, action, request, job)
+    params = None
+    if action.form is not None:
+        # Re-validated in the worker: the stored fields are text, and the form's rules
+        # may have changed (or the input never been valid) since the click.
+        form = action.make_form((job.selection or {}).get("params") or {})
+        if not form.is_valid():
+            raise JobBroken(_("The parameters stored with this job are no longer valid."))
+        params = form.cleaned_data
 
     # Snapshotted once, and this is the one place a list of ids is legitimate: it is
     # worker-local and transient, never transmitted or stored. Keyset-paging the live
@@ -616,7 +630,7 @@ def _execute(job: VantageJob) -> None:
         # re-deriving the chunk from ``_default_manager`` would quietly hand the action
         # rows the actor was never allowed to see.
         rows = queryset.filter(pk__in=chunk)
-        _value, failure = _attempt(db, lambda rows=rows: action.run(panel, request, rows))
+        _value, failure = _attempt(db, lambda rows=rows: action.run(panel, request, rows, params))
         if failure is None:
             position += len(chunk)
             job.processed = position
@@ -627,7 +641,9 @@ def _execute(job: VantageJob) -> None:
             for pk in chunk:
                 position += 1
                 one = queryset.filter(pk=pk)
-                _value, row_failure = _attempt(db, lambda one=one: action.run(panel, request, one))
+                _value, row_failure = _attempt(
+                    db, lambda one=one: action.run(panel, request, one, params)
+                )
                 if row_failure is not None:
                     job.failed += 1
                     if len(errors) < cap:

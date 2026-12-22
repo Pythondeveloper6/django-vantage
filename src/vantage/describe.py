@@ -117,6 +117,7 @@ def _action_entry(act) -> dict[str, Any]:
         "bulk": True,
         "destructive": bool(act.destructive),
         "permission": act.permission,
+        "params": act.form_fields(),
     }
 
 

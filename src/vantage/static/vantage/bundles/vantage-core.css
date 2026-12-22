@@ -1997,13 +1997,35 @@ textarea {
 
 .v-select-cell input { cursor: pointer; }
 
-.v-confirm { margin-block-end: 1rem; border-color: var(--destructive); }
+.v-confirm { margin-block-end: 1rem; }
+.v-confirm:has(.v-btn-destructive) { border-color: var(--destructive); }
 
 .v-confirm-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
   margin-block-start: 1rem;
 }
+
+/* A parameterized action's form, above the buttons. Not destructive, so no red edge. */
+.v-confirm-fields {
+  flex-basis: 100%;
+  display: grid;
+  gap: 0.75rem;
+  max-inline-size: 28rem;
+}
+.v-confirm-fields > div { display: grid; gap: 0.25rem; }
+.v-confirm-fields input:not([type="checkbox"]):not([type="radio"]),
+.v-confirm-fields select,
+.v-confirm-fields textarea {
+  inline-size: 100%;
+  padding: 0.4375rem 0.625rem;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-sm);
+  background: var(--background);
+}
+.v-confirm-fields .errorlist { margin: 0; padding: 0; list-style: none; color: var(--destructive); }
+.v-confirm-fields .helptext { color: var(--muted-foreground); font-size: 0.8125rem; }
 
 /* ── summary bar ──────────────────────────────────────────────────────────── */
 

@@ -546,6 +546,7 @@ forgetting the parentheses is the mistake everyone makes once.
 | `keywords` | `[]` | Extra terms that match in the command palette |
 | `undo_fields` | `None` | Fields the action writes; the toast offers [Undo](undo.md#undo-for-your-own-actions), which restores them where nobody has changed them since |
 | `undo` | `None` | A panel method name (or callable) that reverses the run from `ActionResult.undo_state` |
+| `form` | `None` | A Django `Form` class asked for before the action runs; see [Actions that ask for input](#actions-that-ask-for-input) |
 
 The method returns a string, `None`, or an `ActionResult(message, level, redirect)`
 where `level` is one of `success`, `info`, `warning`, `error`.
@@ -553,6 +554,34 @@ where `level` is one of `success`, `info`, `warning`, `error`.
 A ready-made bulk delete ships as `"delete_selected"` — add it to `actions` to get the
 same trash-or-destroy behaviour as the record page's Delete button, with
 [Undo](undo.md).
+
+### Actions that ask for input
+
+Most real actions need a parameter: a refund reason, the agent to reassign to, a
+coupon. Give `@action` a `form` and the confirmation step shows it, the server validates
+it, and the method receives the cleaned values as `params`:
+
+```python
+class RefundForm(forms.Form):
+    reason = forms.ChoiceField(choices=[("damaged", "Damaged"), ("late", "Late")])
+    comment = forms.CharField(required=False)
+
+
+@register(Order)
+class OrderPanel(ModelPanel):
+    @action("Refund", form=RefundForm)
+    def refund(self, request, queryset, params):
+        queryset.update(status="refunded", note=params["reason"])
+        return f"Refunded {queryset.count()} orders."
+```
+
+The same works for a row action (`row_actions`) and for the JSON API and MCP, which take
+the values as `"params": {"reason": "late"}` and answer `422` with per-field errors when
+they are invalid. An action with a form is validated again by the background worker when
+it runs as a [job](deployment.md#large-bulk-actions-become-background-jobs), so a stored
+click can never run with values the form would reject. `GET .../actions/` and
+`vantage_describe_model` list each action's `params`. File fields are not supported,
+because the values are stored as text.
 
 ### How the selection travels
 

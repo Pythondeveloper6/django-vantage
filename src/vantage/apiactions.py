@@ -20,7 +20,7 @@ from typing import Any
 from django.urls import NoReverseMatch, reverse
 
 from vantage import agents, audit, dryrun, jobs, listprefs, listquery
-from vantage.actions import Action, Selection, resolve_actions
+from vantage.actions import Action, Selection, params_from_json, resolve_actions
 from vantage.api import (
     ApiError,
     BadRequest,
@@ -43,6 +43,7 @@ def action_payload(act: Action) -> dict[str, Any]:
         "max_rows": act.max_rows,
         "bulk_strategy": act.bulk_strategy,
         "keywords": list(act.keywords),
+        "params": act.form_fields(),
     }
 
 
@@ -143,6 +144,18 @@ class ActionRunView(ModelApiView):
                 count=count,
                 max_rows=chosen.max_rows,
             )
+        raw_params = params = None
+        if chosen.form is not None:
+            raw_params = params_from_json(body.get("params"))
+            form = chosen.make_form(raw_params)
+            if not form.is_valid():
+                raise ApiError(
+                    422,
+                    "The action's parameters are not valid.",
+                    errors={k: [str(e) for e in v] for k, v in form.errors.items()},
+                )
+            params = form.cleaned_data
+
         if chosen.needs_confirmation() and not _flag(body.get("confirmed")):
             # 428: the request is fine but must be repeated with "confirmed": true. The
             # affected count is what the HTML confirm step shows.
@@ -161,6 +174,7 @@ class ActionRunView(ModelApiView):
                 action=chosen,
                 selection=selection,
                 count=count,
+                params=raw_params,
             )
             status_url = reverse("vantage:job-status", args=[job.pk])
             payload = {
@@ -178,7 +192,7 @@ class ActionRunView(ModelApiView):
             # No worker: the job ran inside the request and is already finished.
             return json_response(payload, status=200 if job.is_terminal else 202)
 
-        result = chosen.run(self.panel, request, queryset)
+        result = chosen.run(self.panel, request, queryset, params)
         audit.log_action(request, self.panel.model, chosen, count)
         agents.add_rows(request, rows=count - 1, deletes=count if chosen.deletes_records else 0)
         payload = {

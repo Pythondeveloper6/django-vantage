@@ -263,6 +263,11 @@ TOOLS: dict[str, dict[str, Any]] = {
                     "description": "Primary keys of the records to act on.",
                 },
                 "confirmed": {"type": "boolean", "description": "Confirm a destructive action."},
+                "params": {
+                    "type": "object",
+                    "description": "Values for an action that takes parameters "
+                    "(its 'params' list in vantage_describe_model).",
+                },
             },
             ["model", "action", "pks"],
             read_only=False,
@@ -784,6 +789,7 @@ class McpServer:
             body={
                 "ids": [str(p) for p in arguments["pks"]],
                 "confirmed": bool(arguments.get("confirmed", False)),
+                "params": arguments.get("params") or {},
             },
         )
         if data.get("dry_run"):
