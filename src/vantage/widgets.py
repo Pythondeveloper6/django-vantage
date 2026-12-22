@@ -1092,9 +1092,41 @@ class WriteOnlyModelForm(forms.ModelForm):
     vantage_write_only: tuple[str, ...] = ()
     #: Every sensitive name on the model, for the audit diff. Set by build_form_class.
     vantage_sensitive_fields: frozenset[str] = frozenset()
+    #: ``{target: {source: [accepted values]}}`` from ``ModelPanel.show_when``.
+    vantage_show_when: dict[str, dict[str, list[str]]] = {}
+
+    def _show_when_value(self, source: str) -> str:
+        """What a source field currently holds, as the text the rules compare against."""
+        field = self.fields.get(source)
+        if field is None:
+            return ""
+        if self.is_bound:
+            value = field.widget.value_from_datadict(self.data, self.files, self.add_prefix(source))
+        else:
+            value = self.initial.get(source, field.initial)
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        return "" if value is None else str(value)
+
+    def _apply_show_when(self) -> None:
+        import json
+
+        for target, rule in self.vantage_show_when.items():
+            field = self.fields.get(target)
+            if field is None:
+                continue
+            # The client hides and shows; the server only has to stop demanding a value
+            # nobody could see. Whatever was submitted is still saved as sent.
+            field.widget.attrs["data-vantage-show-when"] = json.dumps(rule)
+            if self.is_bound and not all(
+                self._show_when_value(source) in accepted for source, accepted in rule.items()
+            ):
+                field.required = False
+                field.widget.attrs.pop("required", None)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._apply_show_when()
         self._vantage_originals: dict[str, Any] = {}
         self._vantage_cleared: set[str] = set()
         editing = self.instance.pk is not None and not self.instance._state.adding
@@ -1222,4 +1254,11 @@ def build_form_class(panel_or_model: Any, fields: list[str] | None = None) -> ty
     )
     form_class.vantage_write_only = tuple(name for name in names if name in secret)
     form_class.vantage_sensitive_fields = secret
+    get_show_when = getattr(panel_or_model, "get_show_when", None)
+    if callable(get_show_when):
+        form_class.vantage_show_when = {
+            target: rule
+            for target, rule in get_show_when().items()
+            if target in names and all(source in names for source in rule)
+        }
     return form_class

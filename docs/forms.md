@@ -373,6 +373,27 @@ dropped quietly. That is usually a field the user has no permission to edit, and
 should disappear rather than raise. Empty containers are pruned — a section with
 nothing in it is chrome.
 
+## Conditional fields
+
+Forms with a lot of fields are easier when a field only appears while it applies:
+
+```python
+@register(Order)
+class OrderPanel(ModelPanel):
+    show_when = {
+        "refund_reason": {"status": "refunded"},          # one value
+        "shipping_address": {"is_digital": False},        # a boolean
+        "approver": {"status": ["review", "published"]},  # any of these
+    }
+```
+
+A rule maps a field to the fields that must match, all at once. A list means "any of".
+The browser shows and hides the field as the trigger changes.
+The server agrees with it: The server agrees with it: while a field's rule is not met it is
+not required, so a hidden `refund_reason` never blocks saving. Hiding does not clear: a
+value that was already stored, or typed before the trigger changed, is still submitted
+and saved. `manage.py check` reports fields that do not exist (`vantage.E098`).
+
 ## Readonly fields
 
 ```python

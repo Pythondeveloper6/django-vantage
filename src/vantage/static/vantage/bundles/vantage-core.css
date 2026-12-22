@@ -2925,6 +2925,9 @@ a.v-file-chip:focus-visible {
   color: inherit;
 }
 
+/* A conditional field (ModelPanel.show_when) hidden by its trigger. */
+.v-form-field[hidden] { display: none; }
+
 /* === source: vantage-auth.css === */
 /* Sign-in chrome, error pages, and the shell's accessibility affordances.
  *

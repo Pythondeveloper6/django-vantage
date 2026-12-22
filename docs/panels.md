@@ -489,6 +489,7 @@ defaults are skipped.
 | `vantage.E091` | `history` is set to something other than `True`, `False`, `"view"` or `None` |
 | `vantage.E092` | `history = True` while `VANTAGE["AUDIT_LOG"]` is off |
 | `vantage.E093` | `list_tabs` is not a sequence of `(label, Q \| None)`, `(key, label, Q \| None)` or `ListTab` entries |
+| `vantage.E098` | `show_when` is not a dict of `{field: {other_field: value}}` rules, names something that is not a field, or makes a field depend on itself |
 | `vantage.E090` | `sensitive_fields` is not a list, or names something that is not a field or attribute |
 | `vantage.W090` | `list_search`/`search_fields`, `list_filter` or `ordering` explicitly names a [sensitive field](sensitive-fields.md); it is dropped at request time |
 | `vantage.E105` | `requires_approval` is not a list of field names |

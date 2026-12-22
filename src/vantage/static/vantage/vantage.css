@@ -2921,3 +2921,6 @@ a.v-file-chip:focus-visible {
   cursor: pointer;
   color: inherit;
 }
+
+/* A conditional field (ModelPanel.show_when) hidden by its trigger. */
+.v-form-field[hidden] { display: none; }

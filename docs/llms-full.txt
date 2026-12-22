@@ -1388,6 +1388,7 @@ defaults are skipped.
 | `vantage.E091` | `history` is set to something other than `True`, `False`, `"view"` or `None` |
 | `vantage.E092` | `history = True` while `VANTAGE["AUDIT_LOG"]` is off |
 | `vantage.E093` | `list_tabs` is not a sequence of `(label, Q \| None)`, `(key, label, Q \| None)` or `ListTab` entries |
+| `vantage.E098` | `show_when` is not a dict of `{field: {other_field: value}}` rules, names something that is not a field, or makes a field depend on itself |
 | `vantage.E090` | `sensitive_fields` is not a list, or names something that is not a field or attribute |
 | `vantage.W090` | `list_search`/`search_fields`, `list_filter` or `ordering` explicitly names a [sensitive field](sensitive-fields.md); it is dropped at request time |
 | `vantage.E105` | `requires_approval` is not a list of field names |
@@ -3589,6 +3590,27 @@ The converse also holds: a field the layout names but the **form** does not have
 dropped quietly. That is usually a field the user has no permission to edit, and it
 should disappear rather than raise. Empty containers are pruned — a section with
 nothing in it is chrome.
+
+## Conditional fields
+
+Forms with a lot of fields are easier when a field only appears while it applies:
+
+```python
+@register(Order)
+class OrderPanel(ModelPanel):
+    show_when = {
+        "refund_reason": {"status": "refunded"},          # one value
+        "shipping_address": {"is_digital": False},        # a boolean
+        "approver": {"status": ["review", "published"]},  # any of these
+    }
+```
+
+A rule maps a field to the fields that must match, all at once. A list means "any of".
+The browser shows and hides the field as the trigger changes.
+The server agrees with it: The server agrees with it: while a field's rule is not met it is
+not required, so a hidden `refund_reason` never blocks saving. Hiding does not clear: a
+value that was already stored, or typed before the trigger changed, is still submitted
+and saved. `manage.py check` reports fields that do not exist (`vantage.E098`).
 
 ## Readonly fields
 

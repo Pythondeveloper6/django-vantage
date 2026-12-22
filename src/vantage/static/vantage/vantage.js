@@ -404,6 +404,7 @@
     initUiThemePicker();
     initSubmitOnChange();
     initPrepopulate(document);
+    initShowWhen(document);
     initSidebar();
     initPhoneFilters();
     initUserMenu();
@@ -886,6 +887,58 @@
     });
   }
 
+  /* ── conditional fields (ModelPanel.show_when) ────────────────────────────
+   *
+   * A control carrying data-vantage-show-when='{"status": ["refunded"]}' is shown only
+   * while every named sibling field holds one of the listed values. Hidden controls
+   * stay in the form and are still submitted (a stored value is never wiped by hiding
+   * it); only their HTML "required" is lifted, as the server does too. */
+
+  function controlValue(el) {
+    if (!el) return "";
+    if (el.type === "checkbox") return el.checked ? "true" : "false";
+    if (el.type === "radio" && el.form) {
+      var on = el.form.querySelector('input[type="radio"][name="' + el.name + '"]:checked');
+      return on ? on.value : "";
+    }
+    return String(el.value == null ? "" : el.value);
+  }
+
+  function initShowWhen(root) {
+    var container = root && root.querySelectorAll ? root : document;
+    container.querySelectorAll("[data-vantage-show-when]").forEach(function (control) {
+      if (control.getAttribute("data-show-when-ready")) return;
+      control.setAttribute("data-show-when-ready", "1");
+      var rule;
+      try {
+        rule = JSON.parse(control.getAttribute("data-vantage-show-when"));
+      } catch (e) {
+        return;
+      }
+      var wrapper = control.closest(".v-form-field") || control;
+      var wasRequired = control.required;
+      var sources = [];
+      Object.keys(rule).forEach(function (name) {
+        var el = findSiblingField(control, name);
+        if (el) sources.push({ el: el, accepted: rule[name] });
+      });
+      if (sources.length !== Object.keys(rule).length) return;
+
+      function apply() {
+        var show = sources.every(function (s) {
+          return s.accepted.indexOf(controlValue(s.el)) !== -1;
+        });
+        wrapper.hidden = !show;
+        control.required = show && wasRequired;
+      }
+      sources.forEach(function (s) {
+        s.el.addEventListener("change", apply);
+        s.el.addEventListener("input", apply);
+      });
+      apply();
+    });
+  }
+
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);
   } else {
@@ -894,5 +947,6 @@
 
   document.addEventListener("vantage:content", function (event) {
     initPrepopulate((event && event.target) || document);
+    initShowWhen((event && event.target) || document);
   });
 })();

@@ -51,6 +51,7 @@ class ModelPanelChecks:
             *self._check_path_attr(panel, "list_filter", "vantage.E011"),
             *self._check_custom_filters(panel),
             *self._check_list_tabs(panel),
+            *self._check_show_when(panel),
             *self._check_path_attr(panel, "list_search", "vantage.E012"),
             *self._check_ordering(panel),
             *self._check_list_link(panel),
@@ -154,6 +155,42 @@ class ModelPanelChecks:
             elif not label:
                 errors.append(self._tab_error(panel, f"'list_tabs' entry {entry!r} has no label."))
         return errors
+
+    def _check_show_when(self, panel: ModelPanel) -> list[Error]:
+        """Every field named in ``show_when`` must be a real field, and not its own trigger."""
+        declared = getattr(panel, "show_when", None) or {}
+        if not isinstance(declared, dict):
+            return [self._show_when_error(panel, "'show_when' must be a dict of rules.")]
+        errors = []
+        for target, rule in declared.items():
+            if not isinstance(rule, dict) or not rule:
+                errors.append(
+                    self._show_when_error(
+                        panel, f"'show_when' rule for {target!r} must be a non-empty dict."
+                    )
+                )
+                continue
+            for name in (target, *rule):
+                if name == target and name in rule:
+                    errors.append(
+                        self._show_when_error(panel, f"{target!r} cannot depend on itself.")
+                    )
+                elif not resolve_path(panel.model, str(name)):
+                    errors.append(
+                        self._show_when_error(
+                            panel, f"'show_when' refers to {name!r}, which is not a field."
+                        )
+                    )
+        return errors
+
+    @staticmethod
+    def _show_when_error(panel: ModelPanel, message: str) -> Error:
+        return Error(
+            message,
+            hint='Use {"field": {"other_field": "value"}} with real model fields.',
+            obj=type(panel),
+            id="vantage.E098",
+        )
 
     @staticmethod
     def _tab_error(panel: ModelPanel, message: str) -> Error:

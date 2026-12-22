@@ -13,6 +13,7 @@ word *breaking*, so the log is useful either way.
 
 ### Added
 
+- **Conditional form fields (`ModelPanel.show_when`)**: show a field only while others hold given values (`{"refund_reason": {"status": "refunded"}}`); hidden fields are not required, on the client or the server (`vantage.E098` check).
 - **Read-replica routing (`VANTAGE["READ_DATABASE"]`)**: lists, stats, charts, exports, global search, data-quality audits, dashboards and scheduled reports read from a configured `DATABASES` alias. Writes, forms, record pages and bulk-action jobs stay on the primary.
 - **Parameterized actions (`@action(..., form=MyForm)`)**: bulk and row actions can ask for input. The form renders in the confirmation step, is validated server-side (also over the JSON API and MCP via `params`, and again inside background jobs) and reaches the action as `params`.
 

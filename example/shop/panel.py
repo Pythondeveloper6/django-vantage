@@ -59,6 +59,9 @@ class OrderPanel(ModelPanel):
         Chart.breakdown("By status", group_by="status", value=Count("id"), kind="donut"),
     ]
 
+    #: The note is only worth asking for on an order that did not go through.
+    show_when = {"note": {"status": ["refunded", "cancelled"]}}
+
     #: The board and the calendar are inferred; this only chooses what a card shows.
     card_fields = ["customer", "total", "shipping_city"]
 

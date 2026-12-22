@@ -112,6 +112,10 @@ class ModelPanel:
     #: Fields auto-populated from other inputs on the client (e.g.
     #: ``{"slug": ("title",)}``), matching Django's ``ModelAdmin.prepopulated_fields``.
     prepopulated_fields: dict[str, tuple[str, ...] | list[str]] = {}
+    #: Conditional form fields: ``{"refund_reason": {"status": "refunded"}}`` shows
+    #: ``refund_reason`` only while ``status`` is ``"refunded"``. A list of values means
+    #: "any of"; several source fields must all match. A hidden field is not required.
+    show_when: dict[str, dict[str, Any]] = {}
 
     # ── read-only models ────────────────────────────────────────────────────
     #
@@ -523,6 +527,27 @@ class ModelPanel:
                 resolved[str(child)] = (spec, spec)
             elif isinstance(spec, tuple | list) and len(spec) == 2:
                 resolved[str(child)] = (str(spec[0]), str(spec[1]))
+        return resolved
+
+    def get_show_when(self, request=None) -> dict[str, dict[str, list[str]]]:
+        """Normalised ``show_when``: ``{target: {source: [accepted values as text]}}``."""
+
+        def text(value: Any) -> str:
+            if isinstance(value, bool):
+                return "true" if value else "false"
+            return "" if value is None else str(value)
+
+        resolved: dict[str, dict[str, list[str]]] = {}
+        for target, rule in (self.show_when or {}).items():
+            if not isinstance(rule, dict) or not rule:
+                continue
+            resolved[str(target)] = {
+                str(source): [
+                    text(v)
+                    for v in (accepted if isinstance(accepted, list | tuple | set) else [accepted])
+                ]
+                for source, accepted in rule.items()
+            }
         return resolved
 
     def get_prepopulated_fields(self, request=None) -> dict[str, tuple[str, ...]]:
