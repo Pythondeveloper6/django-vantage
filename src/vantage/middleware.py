@@ -363,10 +363,41 @@ class PanelSecurityMiddleware:
         if not is_panel_request(request):
             return None
 
+        if not self.ip_allowed(request):
+            return self.forbidden_response()
         refusal = self.check_rate_limit(request)
         if refusal is not None:
             return refusal
         return self.check_uploads(request)
+
+    @staticmethod
+    def ip_allowed(request) -> bool:
+        """Whether ``VANTAGE["ALLOWED_IPS"]`` lets this client in. Unset means everyone.
+
+        Fails closed: with an allowlist set, a request whose address cannot be read is
+        refused rather than waved through.
+        """
+        import ipaddress
+
+        from vantage.conf import vantage_settings
+        from vantage.security import client_ip
+
+        allowed = vantage_settings.ALLOWED_IPS
+        if not allowed:
+            return True
+        address = client_ip(request)
+        if not address:
+            return False
+        ip = ipaddress.ip_address(address)
+        return any(ip in ipaddress.ip_network(str(n), strict=False) for n in allowed)
+
+    @staticmethod
+    def forbidden_response():
+        # Plain text and no hint of what the panel is, so a scan outside the network
+        # learns nothing from the refusal.
+        response = HttpResponse("Forbidden", content_type="text/plain; charset=utf-8", status=403)
+        response["Cache-Control"] = "no-store"
+        return response
 
     def check_rate_limit(self, request):
         surface = surface_for(request)

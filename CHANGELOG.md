@@ -13,6 +13,8 @@ word *breaking*, so the log is useful either way.
 
 ### Added
 
+- **Network allowlist (`VANTAGE["ALLOWED_IPS"]`)** in `PanelSecurityMiddleware`: only listed addresses or CIDR networks reach the panel, the API or MCP; fails closed when the client address cannot be read.
+- **Sign out everywhere**: the opt-in `"revoke_sessions"` action (on the user model's panel) and `manage.py vantage_revoke_sessions <username>` end every live session of an account, for offboarding or an incident.
 - **Conditional form fields (`ModelPanel.show_when`)**: show a field only while others hold given values (`{"refund_reason": {"status": "refunded"}}`); hidden fields are not required, on the client or the server (`vantage.E098` check).
 - **Read-replica routing (`VANTAGE["READ_DATABASE"]`)**: lists, stats, charts, exports, global search, data-quality audits, dashboards and scheduled reports read from a configured `DATABASES` alias. Writes, forms, record pages and bulk-action jobs stay on the primary.
 - **Parameterized actions (`@action(..., form=MyForm)`)**: bulk and row actions can ask for input. The form renders in the confirmation step, is validated server-side (also over the JSON API and MCP via `params`, and again inside background jobs) and reaches the action as `params`.

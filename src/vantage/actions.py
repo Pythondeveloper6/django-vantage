@@ -555,7 +555,44 @@ delete_selected = Action(
     keywords=["remove", "trash", "destroy"],
 )
 
-BUILTIN_ACTIONS: dict[str, Action] = {"delete_selected": delete_selected}
+
+def _revoke_sessions(panel, request, queryset) -> ActionResult:
+    """Sign the selected accounts out everywhere, except the session pressing the button."""
+    from django.contrib.auth import get_user_model
+
+    from vantage.staffsessions import SessionsUnsupported, revoke_user_sessions
+
+    if panel.model is not get_user_model():
+        return ActionResult(_("Signing out only applies to user accounts."), level="error")
+    keep = getattr(getattr(request, "session", None), "session_key", None)
+    try:
+        ended = revoke_user_sessions(
+            queryset.order_by().values_list("pk", flat=True), keep_key=keep
+        )
+    except SessionsUnsupported as exc:
+        return ActionResult(str(exc), level="error")
+    return ActionResult(
+        ngettext("Ended %(count)s session.", "Ended %(count)s sessions.", ended) % {"count": ended}
+    )
+
+
+#: ``actions = ["revoke_sessions"]`` on the user model's panel: one click to sign someone
+#: out everywhere. Opt-in, like ``delete_selected``.
+revoke_sessions = Action(
+    func=_revoke_sessions,
+    name="revoke_sessions",
+    label=_("Sign out everywhere"),
+    icon="log-out",
+    permission="change",
+    destructive=True,
+    confirm=_("End every live sign-in of the {count} selected account(s)?"),
+    keywords=["logout", "offboard", "sessions", "kick"],
+)
+
+BUILTIN_ACTIONS: dict[str, Action] = {
+    "delete_selected": delete_selected,
+    "revoke_sessions": revoke_sessions,
+}
 
 
 # ── selection ───────────────────────────────────────────────────────────────

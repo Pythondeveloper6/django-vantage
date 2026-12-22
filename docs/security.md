@@ -252,6 +252,42 @@ login throttle never puts a database read (the settings screen's overrides) behi
 request it is trying to answer cheaply. None of them is editable from the settings
 screen for the same reason.
 
+## Restricting by network
+
+Keep the panel off the public internet by naming the networks that may use it:
+
+```python
+VANTAGE = {"ALLOWED_IPS": ["10.0.0.0/8", "203.0.113.7"]}
+```
+
+Everyone else receives a plain `403` before any view runs, on the pages, the JSON API
+and MCP alike. It is enforced by `PanelSecurityMiddleware`, so that must be installed.
+Two things to know:
+
+- The address is `REMOTE_ADDR`, exactly as for the [login throttle](#installing-the-middleware).
+  Behind a load balancer every request looks like it comes from the balancer; set
+  `LOGIN_THROTTLE_IP_HEADER` (for example `"HTTP_X_FORWARDED_FOR"`) only if your proxy
+  *overwrites* that header, otherwise a client can choose its own address and walk in.
+- With an allowlist set, a request whose address cannot be read is refused.
+
+## Signing someone out everywhere
+
+When a person leaves, or a laptop is lost, end their sessions rather than waiting for
+them to expire. On the panel for your user model:
+
+```python
+@register(User)
+class UserPanel(ModelPanel):
+    actions = ["revoke_sessions"]   # "Sign out everywhere", with a confirmation
+```
+
+or from a shell, when nobody can reach the panel: `manage.py vantage_revoke_sessions
+alice bob`. Your own current session is kept when you select yourself. It needs
+database-backed sessions (`db` or `cached_db`), because Django has no index from user to
+session and this walks the live ones; with other engines it says so instead of doing
+nothing. Disabling the account (`is_active = False`) also locks it out on its next
+request.
+
 ## Content-Security-Policy
 
 Vantage never sets this header. What it guarantees is that the panel can run under a

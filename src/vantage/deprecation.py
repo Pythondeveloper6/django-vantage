@@ -211,6 +211,7 @@ PROVISIONAL_SETTINGS: frozenset[str] = frozenset(
         "IMPORT_STORAGE",
         "RECORD_NOTES",
         "READ_DATABASE",
+        "ALLOWED_IPS",
         "USE_BUNDLES",
     }
 )

@@ -152,6 +152,9 @@ DEFAULTS: dict[str, Any] = {
     "LOGIN_THROTTLE_WINDOW": None,
     "LOGIN_THROTTLE_CACHE": None,
     "LOGIN_THROTTLE_IP_HEADER": None,
+    # IP addresses and CIDR networks allowed to reach the panel, e.g. ["10.0.0.0/8"].
+    # None or empty means anyone. Uses the same client address as the login throttle.
+    "ALLOWED_IPS": None,
     "RATE_LIMIT": None,
     "RATE_LIMIT_CACHE": None,
     "RATE_LIMITS": None,
@@ -464,6 +467,20 @@ class VantageSettings:
             raise ImproperlyConfigured(
                 f"VANTAGE['USE_BUNDLES'] must be True or False; got {user['USE_BUNDLES']!r}."
             )
+        allowed = user.get("ALLOWED_IPS")
+        if allowed is not None:
+            import ipaddress
+
+            try:
+                if isinstance(allowed, str) or not isinstance(allowed, list | tuple):
+                    raise ValueError("not a list")
+                for entry in allowed:
+                    ipaddress.ip_network(str(entry), strict=False)
+            except ValueError as exc:
+                raise ImproperlyConfigured(
+                    "VANTAGE['ALLOWED_IPS'] must be a list of IP addresses or CIDR networks, "
+                    f"such as ['10.0.0.0/8', '203.0.113.7']; got {allowed!r}."
+                ) from exc
         read_db = user.get("READ_DATABASE")
         if read_db is not None:
             if not isinstance(read_db, str) or read_db not in django_settings.DATABASES:

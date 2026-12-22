@@ -9927,6 +9927,7 @@ strictness, so an item that cannot be shown is omitted.
 | `UPLOAD_ACTIVE_SUFFIXES` | `()` | — | Active-content extensions (`.svg`, `.html`, `.xml`, `.js`…) a plain `FileField` may accept, e.g. `[".svg"]`. Empty refuses them all; an accepted file is still scanned for script — see [Security](security.md#active-content-uploads) |
 | `IMPORT_MAX_BYTES` | `5242880` (5 MiB) | — | Largest file the CSV importer will read |
 | `IMPORT_MAX_ROWS` | `5000` | — | Most rows the CSV importer will read |
+| `ALLOWED_IPS` | `None` | — | IP addresses and CIDR networks allowed to reach the panel, e.g. `["10.0.0.0/8"]`; everyone else gets a plain `403`. Needs `PanelSecurityMiddleware`; uses the same client address as the login throttle, see [Security](security.md#restricting-by-network) |
 | `READ_DATABASE` | `None` | — | A `DATABASES` alias that lists, stats, charts, exports, search, data quality, dashboards and scheduled reports read from. Forms, record pages, actions and imports stay on the primary; see [Deployment](deployment.md#read-replica) |
 | `IMPORT_STORAGE` | `None` | — | Django `STORAGES` alias for stashing CSV import uploads and error reports across processes (e.g. `"default"`). `None` uses a private local temp directory |
 | `RECORD_NOTES` | `True` | — | Show the internal record-notes panel on record detail pages |
@@ -10159,7 +10160,7 @@ RICHTEXT_EDITOR  RICHTEXT_EXTRA_TAGS  RICHTEXT_EXTRA_ATTRIBUTES  RICHTEXT_URL_SC
 LOGIN_THROTTLE  LOGIN_THROTTLE_LIMIT  LOGIN_THROTTLE_WINDOW
 LOGIN_THROTTLE_CACHE  LOGIN_THROTTLE_IP_HEADER
 RATE_LIMIT  RATE_LIMIT_CACHE  RATE_LIMITS  UPLOAD_MAX_BYTES  UPLOAD_ACTIVE_SUFFIXES
-IMPORT_MAX_BYTES  IMPORT_MAX_ROWS  IMPORT_STORAGE  READ_DATABASE  EXPORT_BINARY_MAX_ROWS
+IMPORT_MAX_BYTES  IMPORT_MAX_ROWS  IMPORT_STORAGE  READ_DATABASE  ALLOWED_IPS  EXPORT_BINARY_MAX_ROWS
 RECORD_NOTES  USE_BUNDLES
 
 PASSWORD_RESET  PASSWORD_RESET_TIMEOUT_MINUTES  PASSWORD_RESET_BASE_URL
@@ -11050,6 +11051,42 @@ reads them from the raw `VANTAGE` dict rather than through `vantage_settings`, s
 login throttle never puts a database read (the settings screen's overrides) behind a
 request it is trying to answer cheaply. None of them is editable from the settings
 screen for the same reason.
+
+## Restricting by network
+
+Keep the panel off the public internet by naming the networks that may use it:
+
+```python
+VANTAGE = {"ALLOWED_IPS": ["10.0.0.0/8", "203.0.113.7"]}
+```
+
+Everyone else receives a plain `403` before any view runs, on the pages, the JSON API
+and MCP alike. It is enforced by `PanelSecurityMiddleware`, so that must be installed.
+Two things to know:
+
+- The address is `REMOTE_ADDR`, exactly as for the [login throttle](#installing-the-middleware).
+  Behind a load balancer every request looks like it comes from the balancer; set
+  `LOGIN_THROTTLE_IP_HEADER` (for example `"HTTP_X_FORWARDED_FOR"`) only if your proxy
+  *overwrites* that header, otherwise a client can choose its own address and walk in.
+- With an allowlist set, a request whose address cannot be read is refused.
+
+## Signing someone out everywhere
+
+When a person leaves, or a laptop is lost, end their sessions rather than waiting for
+them to expire. On the panel for your user model:
+
+```python
+@register(User)
+class UserPanel(ModelPanel):
+    actions = ["revoke_sessions"]   # "Sign out everywhere", with a confirmation
+```
+
+or from a shell, when nobody can reach the panel: `manage.py vantage_revoke_sessions
+alice bob`. Your own current session is kept when you select yourself. It needs
+database-backed sessions (`db` or `cached_db`), because Django has no index from user to
+session and this walks the live ones; with other engines it says so instead of doing
+nothing. Disabling the account (`is_active = False`) also locks it out on its next
+request.
 
 ## Content-Security-Policy
 
